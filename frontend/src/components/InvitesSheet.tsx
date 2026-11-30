@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, errorMessage } from '@/lib/api'
+import { api, assetUrl, errorMessage } from '@/lib/api'
 import { initials } from '@/lib/format'
 import type { ContactRequest } from '@/types'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -68,7 +68,7 @@ export function InvitesSheet({ requests, onClose, onChanged }: Props) {
                 <li key={request.id} className="flex items-center gap-2 border-b px-4 py-3">
                   <Avatar className="size-9 shrink-0">
                     {request.from.avatar_url ? (
-                      <AvatarImage src={request.from.avatar_url} alt="" />
+                      <AvatarImage src={assetUrl(request.from.avatar_url)} alt="" />
                     ) : null}
                     <AvatarFallback>{initials(request.from.display_name)}</AvatarFallback>
                   </Avatar>

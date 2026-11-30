@@ -13,6 +13,8 @@ create table if not exists users (
 );
 -- username kosong sampai user memilihnya di layar onboarding.
 alter table users alter column username drop not null;
+-- avatar_custom true berarti foto diatur user sendiri (upload), jangan ditimpa Google.
+alter table users add column if not exists avatar_custom boolean not null default false;
 
 create table if not exists contact_requests (
   id           bigserial primary key,

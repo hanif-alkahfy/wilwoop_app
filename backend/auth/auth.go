@@ -44,6 +44,7 @@ type Config struct {
 	JWTSecret    []byte
 	CookieSecure bool
 	FrontendURL  string
+	AvatarDir    string
 }
 
 // User adalah data user yang aman dikirim ke klien.
@@ -83,6 +84,9 @@ func New(pool *pgxpool.Pool, cfg Config) (*Handler, error) {
 	if cfg.FrontendURL == "" {
 		cfg.FrontendURL = "/"
 	}
+	if cfg.AvatarDir == "" {
+		cfg.AvatarDir = "data/avatars"
+	}
 	return &Handler{
 		cfg:  cfg,
 		pool: pool,
@@ -104,6 +108,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /me", h.me)
 	mux.HandleFunc("POST /me/username", h.setUsername)
 	mux.HandleFunc("POST /me/name", h.setDisplayName)
+	mux.HandleFunc("POST /me/avatar", h.uploadAvatar)
+	mux.HandleFunc("DELETE /me/avatar", h.deleteAvatar)
+	mux.HandleFunc("GET /avatars/{file}", h.serveAvatar)
 }
 
 // UserFromRequest membaca cookie session lalu memuat user dari database.
@@ -390,7 +397,7 @@ func (h *Handler) upsertGoogleUser(ctx context.Context, gu googleUser) (User, er
 		 values ($1, $2, $3, nullif($4, ''))
 		 on conflict (google_id) do update
 		   set email = excluded.email,
-		       avatar_url = excluded.avatar_url
+		       avatar_url = case when users.avatar_custom then users.avatar_url else excluded.avatar_url end
 		 returning id, username, email, display_name, avatar_url`,
 		gu.Sub, gu.Email, gu.Name, gu.Picture).
 		Scan(&u.ID, &u.Username, &u.Email, &u.DisplayName, &u.AvatarURL)

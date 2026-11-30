@@ -8,6 +8,7 @@ context/*client_secret*.json
 backend/bin/
 backend/*.exe
 backend/wilwoop.exe
+backend/data/
 
 # node
 node_modules/

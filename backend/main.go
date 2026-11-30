@@ -57,6 +57,7 @@ func main() {
 		JWTSecret:    []byte(os.Getenv("JWT_SECRET")),
 		CookieSecure: os.Getenv("COOKIE_SECURE") == "true",
 		FrontendURL:  os.Getenv("FRONTEND_URL"),
+		AvatarDir:    os.Getenv("AVATAR_DIR"),
 	})
 	if err != nil {
 		slog.Error("konfigurasi auth tidak lengkap", "err", err)

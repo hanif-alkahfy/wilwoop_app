@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,6 +41,7 @@ func testHandler(t *testing.T) *Handler {
 		RedirectURLs: []string{"http://192.168.1.228:5173/auth/google/callback"},
 		JWTSecret:    []byte("0123456789abcdef0123456789abcdef"),
 		FrontendURL:  "http://localhost:5173/",
+		AvatarDir:    t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("new handler: %v", err)
@@ -249,6 +252,93 @@ func TestSetNamaDanTidakDitimpaGoogle(t *testing.T) {
 	}
 	if again.DisplayName != "Nama Pilihan" {
 		t.Fatalf("nama ditimpa Google: %q", again.DisplayName)
+	}
+}
+
+func TestUploadDanHapusAvatar(t *testing.T) {
+	h := testHandler(t)
+	ctx := context.Background()
+	sub := "g-avatar-" + randomStateOrFail(t)
+	t.Cleanup(func() {
+		h.pool.Exec(ctx, `delete from users where google_id = $1`, sub)
+	})
+
+	u, err := h.upsertGoogleUser(ctx, googleUser{Sub: sub, Email: "avatar@test.local", Name: "Avatar"})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	token, err := signSession(h.cfg.JWTSecret, u.ID, time.Now())
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	upload := func(content []byte) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		part, err := mw.CreateFormFile("avatar", "foto.png")
+		if err != nil {
+			t.Fatalf("form: %v", err)
+		}
+		part.Write(content)
+		mw.Close()
+
+		req := httptest.NewRequest(http.MethodPost, "/me/avatar", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	png := append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, make([]byte, 64)...)
+	rec := upload(png)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("upload status %d: %s", rec.Code, rec.Body.String())
+	}
+	var me meResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if me.AvatarURL == nil || !strings.HasPrefix(*me.AvatarURL, "/avatars/"+u.ID+".png") {
+		t.Fatalf("avatar_url tidak sesuai: %v", me.AvatarURL)
+	}
+
+	name := strings.TrimPrefix(strings.Split(*me.AvatarURL, "?")[0], "/avatars/")
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/avatars/"+name, nil)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.Len() != len(png) {
+		t.Fatalf("sajikan avatar: status %d len %d", rec.Code, rec.Body.Len())
+	}
+
+	rec = upload([]byte("ini bukan gambar"))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("file non-gambar harus 400, dapat %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/me/avatar", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hapus status %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil {
+		t.Fatalf("decode hapus: %v", err)
+	}
+	if me.AvatarURL != nil {
+		t.Fatalf("avatar_url harus null setelah hapus: %v", me.AvatarURL)
+	}
+
+	// login Google berikutnya tidak boleh mengembalikan foto Google.
+	again, err := h.upsertGoogleUser(ctx, googleUser{Sub: sub, Email: "avatar@test.local", Name: "Avatar", Picture: "https://google/foto.png"})
+	if err != nil {
+		t.Fatalf("upsert ulang: %v", err)
+	}
+	if again.AvatarURL != nil {
+		t.Fatalf("foto Google tidak boleh dipakai lagi: %v", *again.AvatarURL)
 	}
 }
 

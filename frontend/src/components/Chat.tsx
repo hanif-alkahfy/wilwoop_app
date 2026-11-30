@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, CheckCheck, CircleAlert, Clock, Send, Video } from 'lucide-react'
-import { api, errorMessage } from '@/lib/api'
+import { ArrowLeft, ArrowUp, Check, CheckCheck, CircleAlert, Clock, Video } from 'lucide-react'
+import { api, assetUrl, errorMessage } from '@/lib/api'
 import { clockTime, dayLabel, initials } from '@/lib/format'
 import { socket, useSocketStatus } from '@/lib/socket'
 import type { LastMessage, Me, Message as ApiMessage, User } from '@/types'
@@ -343,18 +343,18 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
 
   const delivery = (m: ChatMessage) => {
     if (m.failed) {
-      return { label: 'gagal terkirim', Icon: CircleAlert, className: 'size-3.5 text-destructive' }
+      return { label: 'gagal terkirim', Icon: CircleAlert, className: 'size-3 text-destructive' }
     }
     if (m.id === null) {
-      return { label: 'mengirim', Icon: Clock, className: 'size-3.5' }
+      return { label: 'mengirim', Icon: Clock, className: 'size-3' }
     }
     if (isRead(m)) {
-      return { label: 'dibaca', Icon: CheckCheck, className: 'size-4 text-blue-500' }
+      return { label: 'dibaca', Icon: CheckCheck, className: 'size-3.5 text-blue-700' }
     }
     if (isDelivered(m)) {
-      return { label: 'diterima', Icon: CheckCheck, className: 'size-4' }
+      return { label: 'diterima', Icon: CheckCheck, className: 'size-3.5' }
     }
-    return { label: 'terkirim', Icon: Check, className: 'size-4' }
+    return { label: 'terkirim', Icon: Check, className: 'size-3.5' }
   }
 
   return (
@@ -371,7 +371,7 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
           <ArrowLeft />
         </Button>
         <Avatar size="lg" className="size-9">
-          {peer.avatar_url ? <AvatarImage src={peer.avatar_url} alt="" /> : null}
+          {peer.avatar_url ? <AvatarImage src={assetUrl(peer.avatar_url)} alt="" /> : null}
           <AvatarFallback>{initials(peer.display_name)}</AvatarFallback>
         </Avatar>
         <div className="min-w-0 flex-1">
@@ -392,13 +392,14 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
           type="button"
           variant="ghost"
           size="icon"
-          className="size-11 shrink-0"
+          className="size-12 shrink-0"
           onClick={onCall}
           aria-label={`Panggil video ${peer.display_name}`}
         >
-          <Video />
+          <Video className="size-6" />
         </Button>
       </header>
+
 
       <MessageScrollerProvider autoScroll defaultScrollPosition="end">
         <MessageScroller className="min-h-0 flex-1">
@@ -472,9 +473,9 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
                               align={mine ? 'end' : 'start'}
                               variant={m.failed ? 'destructive' : mine ? 'default' : 'muted'}
                             >
-                              <BubbleContent>
-                                <span className="whitespace-pre-wrap break-words">{m.body}</span>
-                                <span className="mt-1 flex items-center justify-end gap-1 text-[11px] leading-none">
+                              <BubbleContent className="flex items-end gap-2">
+                                <span className="min-w-0 whitespace-pre-wrap break-words">{m.body}</span>
+                                <span className="flex shrink-0 items-center gap-1 pb-0.5 text-[10px] leading-none">
                                   <span className="opacity-70">{clockTime(m.createdAt)}</span>
                                   {meta ? (
                                     <span className="flex items-center">
@@ -535,7 +536,7 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
               status === 'open' ? 'Tulis pesan…' : 'Menyambung ulang…'
             }
             maxLength={4000}
-            className="max-h-40 min-h-11 min-w-0 resize-none overflow-y-auto rounded-3xl px-4 py-3"
+            className="max-h-40 min-h-11 min-w-0 resize-none overflow-y-auto rounded-3xl px-4 py-3 focus-visible:border-input focus-visible:ring-0"
           />
           <Button
             type="submit"
@@ -544,7 +545,7 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
             disabled={status !== 'open' || text.trim() === ''}
             aria-label="Kirim pesan"
           >
-            <Send />
+            <ArrowUp className="size-5" />
           </Button>
         </form>
       </div>

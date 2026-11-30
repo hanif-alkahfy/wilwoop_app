@@ -38,9 +38,22 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 }
 
 // Migrate menjalankan migrations.sql. Semua statement idempoten.
+// Advisory lock mencegah dua proses (mis. beberapa paket test) migrasi bersamaan.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	if _, err := pool.Exec(ctx, migrations); err != nil {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
 		return fmt.Errorf("migrasi: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(4747)`); err != nil {
+		return fmt.Errorf("migrasi lock: %w", err)
+	}
+	if _, err := tx.Exec(ctx, migrations); err != nil {
+		return fmt.Errorf("migrasi: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("migrasi commit: %w", err)
 	}
 	return nil
 }

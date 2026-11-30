@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ChevronRight, UserPlus, UsersRound, X } from 'lucide-react'
-import { errorMessage } from '@/lib/api'
+import { assetUrl, errorMessage } from '@/lib/api'
 import { initials } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { Contact } from '@/types'
@@ -173,7 +173,7 @@ export function NewChatSheet({ open, contacts, onClose, onPick, onAdd }: Props) 
                       <div className="relative shrink-0">
                         <Avatar size="lg">
                           {contact.avatar_url ? (
-                            <AvatarImage src={contact.avatar_url} alt="" />
+                            <AvatarImage src={assetUrl(contact.avatar_url)} alt="" />
                           ) : null}
                           <AvatarFallback>{initials(contact.display_name)}</AvatarFallback>
                         </Avatar>

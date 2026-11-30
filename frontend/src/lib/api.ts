@@ -1,3 +1,13 @@
+// Base URL API. Kosong di dev (lewat proxy Vite); diisi VITE_API_BASE saat deploy.
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
+
+// assetUrl menyiapkan URL aset (mis. avatar) yang dikirim backend sebagai path relatif.
+export function assetUrl(path: string | null | undefined): string | undefined {
+  if (!path) return undefined
+  if (/^https?:\/\//.test(path)) return path
+  return API_BASE + path
+}
+
 export class ApiError extends Error {
   code: string
   status: number
@@ -12,13 +22,14 @@ export class ApiError extends Error {
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
-  if (init.body && !headers.has('Content-Type')) {
+  const isForm = typeof FormData !== 'undefined' && init.body instanceof FormData
+  if (init.body && !isForm && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
   let res: Response
   try {
-    res = await fetch(path, {
+    res = await fetch(API_BASE + path, {
       credentials: 'same-origin',
       ...init,
       headers,
