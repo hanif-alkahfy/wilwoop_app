@@ -13,6 +13,7 @@ const proxy = {
   '/conversations': { target: backend },
   '/messages': { target: backend },
   '/calls': { target: backend },
+  '/avatars': { target: backend },
   '/ws': { target: backend, ws: true },
 }
 
