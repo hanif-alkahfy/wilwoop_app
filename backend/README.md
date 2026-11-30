@@ -37,6 +37,10 @@ Matikan server dengan Ctrl+C (SIGINT) atau SIGTERM; server menutup koneksi aktif
 | POST | `/auth/logout` | hapus cookie session, balas 204 |
 | GET | `/me` | user sendiri + `has_username` |
 | POST | `/me/username` | body `{"username": "..."}`; 400 format salah, 409 sudah dipakai |
+| POST | `/me/name` | body `{"display_name": "..."}`; 400 kalau kosong atau lebih dari 60 karakter |
+| POST | `/me/avatar` | multipart field `avatar` (JPG/PNG/WebP, maks 5 MB); simpan ke disk |
+| DELETE | `/me/avatar` | hapus foto kustom; tampil inisial, foto Google tidak dipakai lagi |
+| GET | `/avatars/{file}` | menyajikan foto profil (cache immutable) |
 | POST | `/contacts/request` | body `{"username": "..."}`; 404 tidak ada, 400 diri sendiri, 409 sudah kontak, 429 kena rate limit; otomatis diterima kalau lawan sudah mengundang |
 | GET | `/contacts/requests` | undangan masuk berstatus pending |
 | POST | `/contacts/requests/{id}/accept` | jadi kontak dua arah |
@@ -72,9 +76,9 @@ Klien mengirim `offer`, `answer`, `ice-candidate`, dan `call-end` dengan `payloa
 - `call-end` dari klien: `reason` `"hangup"` atau `"reject"`.
 - Hanya antar kontak; selain itu `error` `not_contact`.
 
-Riwayat panggilan disimpan di tabel `calls`: baris dibuat saat `offer` diterima server, `answered_at` diisi saat `answer`, `ended_at` + `end_reason` diisi saat panggilan selesai (`hangup`, `reject`, `timeout`, `disconnected`). Panggilan yang tidak pernah dijawab tampil sebagai `missed` bagi penerima, `outgoing` bagi pemanggil.
+Riwayat panggilan disimpan di tabel `calls`: baris dibuat saat `offer` diterima server, `answered_at` diisi saat `answer`, `ended_at` + `end_reason` diisi saat panggilan selesai (`hangup`, `reject`, `timeout`, `disconnected`, `timer`). Panggilan yang tidak pernah dijawab tampil sebagai `missed` bagi penerima, `outgoing` bagi pemanggil.
 
-Env yang dipakai: `PORT`, `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL`, `JWT_SECRET`, `COOKIE_SECURE` (`true` hanya di HTTPS), `FRONTEND_URL`.
+Env yang dipakai: `PORT`, `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL`, `GOOGLE_REDIRECT_URLS`, `JWT_SECRET`, `COOKIE_SECURE` (`true` hanya di HTTPS), `FRONTEND_URL`, `AVATAR_DIR` (default `data/avatars`).
 
 Username: 3-20 karakter, huruf kecil/angka/garis bawah, disimpan lowercase, unik, ada daftar reserved (`admin`, `me`, `ws`, dst). Username kosong sampai user memilihnya (onboarding).
 
