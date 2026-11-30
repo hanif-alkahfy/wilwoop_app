@@ -128,7 +128,7 @@ func (c *client) handle(data []byte) {
 		c.handleChat(f)
 	case "read":
 		c.handleRead(f)
-	case "offer", "answer", "ice-candidate", "call-end":
+	case "offer", "answer", "ice-candidate", "call-end", "call-timer", "call-timer-cancel":
 		c.handleCall(f)
 	default:
 		c.hub.sendErr(c, "unknown_type", "tipe frame tidak dikenal: "+f.Type)

@@ -11,6 +11,8 @@ export type Call = {
   muted: boolean
   cameraOff: boolean
   startedAt: number | null
+  timerEndsAt: number | null
+  graceEndsAt: number | null
   notice: string | null
   start: (peerId: string) => void
   accept: () => void
@@ -19,6 +21,8 @@ export type Call = {
   dismiss: () => void
   toggleMute: () => void
   toggleCamera: () => void
+  setTimer: (minutes: number) => void
+  cancelTimer: () => void
 }
 
 const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
@@ -56,6 +60,8 @@ export function useCall(meId: string): Call {
   const [muted, setMuted] = useState(false)
   const [cameraOff, setCameraOff] = useState(false)
   const [startedAt, setStartedAt] = useState<number | null>(null)
+  const [timerEndsAt, setTimerEndsAt] = useState<number | null>(null)
+  const [graceEndsAt, setGraceEndsAt] = useState<number | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const phaseRef = useRef<CallPhase>('idle')
@@ -97,6 +103,8 @@ export function useCall(meId: string): Call {
       setMuted(false)
       setCameraOff(false)
       setStartedAt(null)
+      setTimerEndsAt(null)
+      setGraceEndsAt(null)
       setNotice(nextNotice)
       movePhase(nextNotice ? 'ended' : 'idle')
       if (!nextNotice) {
@@ -147,6 +155,8 @@ export function useCall(meId: string): Call {
       setPeerId(peer)
       setNotice(null)
       setStartedAt(null)
+      setTimerEndsAt(null)
+      setGraceEndsAt(null)
       mutedRef.current = false
       cameraOffRef.current = false
       setMuted(false)
@@ -252,6 +262,18 @@ export function useCall(meId: string): Call {
     setCameraOff(next)
   }, [])
 
+  const setTimer = useCallback((minutes: number) => {
+    const peer = peerRef.current
+    if (!peer || phaseRef.current !== 'active') return
+    socket.send({ type: 'call-timer', to: peer, payload: { minutes } })
+  }, [])
+
+  const cancelTimer = useCallback(() => {
+    const peer = peerRef.current
+    if (!peer) return
+    socket.send({ type: 'call-timer-cancel', to: peer })
+  }, [])
+
   useEffect(() => {
     return socket.onFrame((frame) => {
       const peer = peerRef.current
@@ -268,6 +290,8 @@ export function useCall(meId: string): Call {
         setPeerId(frame.from)
         setNotice(null)
         setStartedAt(null)
+        setTimerEndsAt(null)
+        setGraceEndsAt(null)
         mutedRef.current = false
         cameraOffRef.current = false
         setMuted(false)
@@ -314,6 +338,26 @@ export function useCall(meId: string): Call {
         return
       }
 
+      if (frame.type === 'call-timer-set') {
+        if (!IN_CALL.includes(phaseRef.current)) return
+        setGraceEndsAt(null)
+        setTimerEndsAt(Date.now() + frame.payload.seconds * 1000)
+        return
+      }
+
+      if (frame.type === 'call-timer-expired') {
+        if (phaseRef.current !== 'active') return
+        setTimerEndsAt(null)
+        setGraceEndsAt(Date.now() + frame.payload.seconds * 1000)
+        return
+      }
+
+      if (frame.type === 'call-timer-clear') {
+        setTimerEndsAt(null)
+        setGraceEndsAt(null)
+        return
+      }
+
       if (frame.type === 'call-end') {
         if (frame.from !== peer || !IN_CALL.includes(phaseRef.current)) return
         finish(
@@ -323,7 +367,9 @@ export function useCall(meId: string): Call {
               ? 'Panggilan ditolak.'
               : frame.payload.reason === 'disconnected'
                 ? 'Koneksi terputus.'
-                : 'Panggilan diakhiri.',
+                : frame.payload.reason === 'timer'
+                  ? 'Panggilan diakhiri otomatis karena timer.'
+                  : 'Panggilan diakhiri.',
         )
       }
     })
@@ -337,6 +383,28 @@ export function useCall(meId: string): Call {
       }
     })
   }, [finish])
+
+  useEffect(() => {
+    const mark = () => {
+      if (!IN_CALL.includes(phaseRef.current)) return
+      const peer = peerRef.current
+      if (!peer) return
+      try {
+        sessionStorage.setItem(
+          'wilwoop:call-interrupted',
+          JSON.stringify({ peerId: peer, at: Date.now() }),
+        )
+      } catch {
+        // sessionStorage bisa diblokir; abaikan
+      }
+    }
+    window.addEventListener('beforeunload', mark)
+    window.addEventListener('pagehide', mark)
+    return () => {
+      window.removeEventListener('beforeunload', mark)
+      window.removeEventListener('pagehide', mark)
+    }
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -356,6 +424,8 @@ export function useCall(meId: string): Call {
     muted,
     cameraOff,
     startedAt,
+    timerEndsAt,
+    graceEndsAt,
     notice,
     start,
     accept,
@@ -364,5 +434,7 @@ export function useCall(meId: string): Call {
     dismiss,
     toggleMute,
     toggleCamera,
+    setTimer,
+    cancelTimer,
   }
 }

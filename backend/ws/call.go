@@ -8,10 +8,12 @@ import (
 )
 
 type call struct {
-	caller string
-	callee string
-	timer  *time.Timer
-	id     int64
+	caller    string
+	callee    string
+	timer     *time.Timer
+	autoTimer *time.Timer
+	autoGen   int64
+	id        int64
 }
 
 func (c *call) other(userID string) string {
@@ -27,6 +29,10 @@ func (c *call) involves(userID, peer string) bool {
 
 type callPayload struct {
 	Reason string `json:"reason,omitempty"`
+}
+
+type callTimerPayload struct {
+	Seconds int `json:"seconds"`
 }
 
 // handleCall menangani offer/answer/ice-candidate/call-end dari satu klien.
@@ -62,7 +68,91 @@ func (c *client) handleCall(f inbound) {
 			reason = "reject"
 		}
 		c.hub.endCall(c.user.ID, f.To, reason)
+	case "call-timer":
+		c.hub.setCallTimer(c, f)
+	case "call-timer-cancel":
+		c.hub.cancelCallTimer(c, f)
 	}
+}
+
+// setCallTimer memasang timer auto-end dan memberi tahu kedua pihak.
+func (h *Hub) setCallTimer(c *client, f inbound) {
+	var p struct {
+		Minutes int `json:"minutes"`
+	}
+	if err := json.Unmarshal(f.Payload, &p); err != nil || p.Minutes < 1 || p.Minutes > 1440 {
+		h.sendErr(c, "invalid", "durasi timer harus 1-1440 menit")
+		return
+	}
+
+	h.callMu.Lock()
+	cl := h.calls[c.user.ID]
+	if cl == nil || !cl.involves(c.user.ID, f.To) {
+		h.callMu.Unlock()
+		h.sendErr(c, "no_call", "tidak ada panggilan aktif")
+		return
+	}
+	if cl.autoTimer != nil {
+		cl.autoTimer.Stop()
+	}
+	cl.autoGen++
+	gen := cl.autoGen
+	cl.autoTimer = time.AfterFunc(time.Duration(p.Minutes)*h.callMinute, func() {
+		h.expireCallTimer(cl, gen)
+	})
+	caller, callee := cl.caller, cl.callee
+	h.callMu.Unlock()
+
+	frame := outbound{Type: "call-timer-set", Payload: callTimerPayload{Seconds: p.Minutes * 60}}
+	h.sendTo(caller, frame)
+	h.sendTo(callee, frame)
+}
+
+// expireCallTimer memberi masa konfirmasi; kalau tidak dibatalkan, panggilan diputus.
+func (h *Hub) expireCallTimer(cl *call, gen int64) {
+	h.callMu.Lock()
+	if h.calls[cl.caller] != cl || cl.autoGen != gen {
+		h.callMu.Unlock()
+		return
+	}
+	cl.autoTimer = time.AfterFunc(h.callGrace, func() {
+		h.endCallTimer(cl, gen)
+	})
+	caller, callee := cl.caller, cl.callee
+	h.callMu.Unlock()
+
+	frame := outbound{Type: "call-timer-expired", Payload: callTimerPayload{Seconds: int(h.callGrace / time.Second)}}
+	h.sendTo(caller, frame)
+	h.sendTo(callee, frame)
+}
+
+func (h *Hub) endCallTimer(cl *call, gen int64) {
+	h.callMu.Lock()
+	ok := h.calls[cl.caller] == cl && cl.autoGen == gen
+	h.callMu.Unlock()
+	if ok {
+		h.endCall(cl.caller, cl.callee, "timer")
+	}
+}
+
+// cancelCallTimer membatalkan auto-end untuk kedua pihak.
+func (h *Hub) cancelCallTimer(c *client, f inbound) {
+	h.callMu.Lock()
+	cl := h.calls[c.user.ID]
+	if cl == nil || !cl.involves(c.user.ID, f.To) {
+		h.callMu.Unlock()
+		h.sendErr(c, "no_call", "tidak ada panggilan aktif")
+		return
+	}
+	if cl.autoTimer != nil {
+		cl.autoTimer.Stop()
+	}
+	cl.autoGen++
+	caller, callee := cl.caller, cl.callee
+	h.callMu.Unlock()
+
+	h.sendTo(caller, outbound{Type: "call-timer-clear"})
+	h.sendTo(callee, outbound{Type: "call-timer-clear"})
 }
 
 func (h *Hub) startCall(c *client, f inbound) {
@@ -124,6 +214,9 @@ func (h *Hub) endCall(a, b, reason string) {
 	if cl.timer != nil {
 		cl.timer.Stop()
 	}
+	if cl.autoTimer != nil {
+		cl.autoTimer.Stop()
+	}
 	id := cl.id
 	delete(h.calls, cl.caller)
 	delete(h.calls, cl.callee)
@@ -145,6 +238,9 @@ func (h *Hub) dropCall(userID string) {
 	}
 	if cl.timer != nil {
 		cl.timer.Stop()
+	}
+	if cl.autoTimer != nil {
+		cl.autoTimer.Stop()
 	}
 	id := cl.id
 	delete(h.calls, cl.caller)

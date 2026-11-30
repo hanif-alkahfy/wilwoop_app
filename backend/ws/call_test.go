@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 type payloadMap = map[string]any
@@ -168,6 +170,97 @@ func TestPanggilanTimeout(t *testing.T) {
 	if framePayload(t, gotA)["reason"] != "timeout" {
 		t.Fatalf("pemanggil harus dapat timeout: %+v", gotA)
 	}
+}
+
+func TestTimerAutoEnd(t *testing.T) {
+	pool, srv, hub := newTestHub(t)
+	hub.callMinute = 50 * time.Millisecond
+	hub.callGrace = 100 * time.Millisecond
+
+	a := mkUser(t, pool, "tma")
+	b := mkUser(t, pool, "tmb")
+	makeContacts(t, pool, a, b)
+
+	ca := dial(t, srv, a)
+	cb := dial(t, srv, b)
+
+	startAnsweredCall(t, ca, cb, a.ID, b.ID)
+
+	if err := ca.WriteJSON(map[string]any{
+		"type": "call-timer", "to": b.ID, "payload": map[string]any{"minutes": 2},
+	}); err != nil {
+		t.Fatalf("set timer: %v", err)
+	}
+	if got := readUntil(t, cb, "call-timer-set"); framePayload(t, got)["seconds"] != float64(120) {
+		t.Fatalf("durasi timer salah: %+v", got)
+	}
+	readUntil(t, ca, "call-timer-set")
+
+	readUntil(t, cb, "call-timer-expired")
+	readUntil(t, ca, "call-timer-expired")
+
+	if got := readUntil(t, cb, "call-end"); framePayload(t, got)["reason"] != "timer" {
+		t.Fatalf("penerima harus dapat call-end timer: %+v", got)
+	}
+	if got := readUntil(t, ca, "call-end"); framePayload(t, got)["reason"] != "timer" {
+		t.Fatalf("pemanggil harus dapat call-end timer: %+v", got)
+	}
+}
+
+func TestTimerDibatalkan(t *testing.T) {
+	pool, srv, hub := newTestHub(t)
+	hub.callMinute = 50 * time.Millisecond
+	hub.callGrace = 150 * time.Millisecond
+
+	a := mkUser(t, pool, "tca")
+	b := mkUser(t, pool, "tcb")
+	makeContacts(t, pool, a, b)
+
+	ca := dial(t, srv, a)
+	cb := dial(t, srv, b)
+
+	startAnsweredCall(t, ca, cb, a.ID, b.ID)
+
+	if err := ca.WriteJSON(map[string]any{
+		"type": "call-timer", "to": b.ID, "payload": map[string]any{"minutes": 1},
+	}); err != nil {
+		t.Fatalf("set timer: %v", err)
+	}
+	readUntil(t, ca, "call-timer-set")
+	readUntil(t, cb, "call-timer-set")
+	readUntil(t, ca, "call-timer-expired")
+	readUntil(t, cb, "call-timer-expired")
+
+	if err := cb.WriteJSON(map[string]any{
+		"type": "call-timer-cancel", "to": a.ID,
+	}); err != nil {
+		t.Fatalf("batalkan timer: %v", err)
+	}
+	readUntil(t, ca, "call-timer-clear")
+	readUntil(t, cb, "call-timer-clear")
+
+	// Tidak boleh ada call-end setelah masa tenggang lewat.
+	cb.SetReadDeadline(time.Now().Add(2 * hub.callGrace))
+	if _, _, err := cb.ReadMessage(); err == nil {
+		t.Fatal("panggilan tidak boleh berakhir setelah timer dibatalkan")
+	}
+}
+
+// startAnsweredCall membuka panggilan a->b lalu menjawabnya, sehingga state aktif.
+func startAnsweredCall(t *testing.T, ca, cb *websocket.Conn, aID, bID string) {
+	t.Helper()
+	if err := ca.WriteJSON(map[string]any{
+		"type": "offer", "to": bID, "payload": map[string]any{"sdp": "v=0"},
+	}); err != nil {
+		t.Fatalf("offer: %v", err)
+	}
+	readUntil(t, cb, "offer")
+	if err := cb.WriteJSON(map[string]any{
+		"type": "answer", "to": aID, "payload": map[string]any{"sdp": "v=0"},
+	}); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	readUntil(t, ca, "answer")
 }
 
 func TestPanggilanPutusSaatTerhubung(t *testing.T) {

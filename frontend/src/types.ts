@@ -87,6 +87,15 @@ export type ClientFrame =
       to: string
       payload: { reason: 'hangup' | 'reject' }
     }
+  | {
+      type: 'call-timer'
+      to: string
+      payload: { minutes: number }
+    }
+  | {
+      type: 'call-timer-cancel'
+      to: string
+    }
 
 export type ServerFrame =
   | {
@@ -135,5 +144,12 @@ export type ServerFrame =
   | {
       type: 'call-end'
       from: string
-      payload: { reason: 'timeout' | 'disconnected' | 'hangup' | 'reject' }
+      payload: { reason: 'timeout' | 'disconnected' | 'hangup' | 'reject' | 'timer' }
+    }
+  | {
+      type: 'call-timer-set' | 'call-timer-expired'
+      payload: { seconds: number }
+    }
+  | {
+      type: 'call-timer-clear'
     }

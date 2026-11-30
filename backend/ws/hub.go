@@ -44,6 +44,8 @@ type Hub struct {
 	callMu      sync.Mutex
 	calls       map[string]*call
 	callTimeout time.Duration
+	callMinute  time.Duration
+	callGrace   time.Duration
 }
 
 func New(a Auth, p *presence.Tracker, pool *pgxpool.Pool) *Hub {
@@ -54,6 +56,8 @@ func New(a Auth, p *presence.Tracker, pool *pgxpool.Pool) *Hub {
 		conns:       map[string]map[*client]struct{}{},
 		calls:       map[string]*call{},
 		callTimeout: 30 * time.Second,
+		callMinute:  time.Minute,
+		callGrace:   30 * time.Second,
 	}
 }
 
