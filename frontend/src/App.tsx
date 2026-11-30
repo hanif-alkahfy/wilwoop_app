@@ -5,6 +5,7 @@ import { socket, useSocketStatus } from '@/lib/socket'
 import type { Me } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { LoginForm } from '@/components/login-form'
 import { Home } from '@/components/Home'
 
 type Screen = 'loading' | 'login' | 'onboarding' | 'home'
@@ -58,7 +59,7 @@ function App() {
 
   if (screen === 'loading') {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-background text-foreground">
+      <main className="flex h-full items-center justify-center bg-background text-foreground">
         <p role="status" className="text-sm text-muted-foreground">
           Memuat…
         </p>
@@ -68,17 +69,13 @@ function App() {
 
   if (screen === 'login') {
     return (
-      <main className="flex min-h-dvh flex-col items-center justify-center gap-8 bg-background px-6 py-10 text-foreground">
-        <div className="w-full max-w-sm space-y-2 text-center">
-          <h1 className="text-3xl font-semibold tracking-tight">wilwoop</h1>
-          <p className="text-sm text-muted-foreground">
-            Chat sederhana dengan orang yang kamu percaya. Masuk dengan akun Google untuk mulai.
-          </p>
-        </div>
-        <div className="w-full max-w-sm space-y-3">
-          <Button asChild size="lg" className="h-11 w-full">
-            <a href="/auth/google">Lanjutkan dengan Google</a>
-          </Button>
+      <main className="flex h-full flex-col overflow-y-auto bg-muted p-6 md:p-10">
+        <div className="m-auto flex w-full max-w-sm flex-col gap-6">
+          <div className="flex items-center gap-2 self-center font-medium">
+            <img src="/icon.svg" alt="" className="size-8 rounded-full" />
+            wilwoop
+          </div>
+          <LoginForm />
           {loginError ? (
             <div role="alert" className="space-y-2 text-center">
               <p className="text-sm text-destructive">{loginError}</p>
@@ -87,9 +84,6 @@ function App() {
               </Button>
             </div>
           ) : null}
-          <p className="text-center text-xs text-muted-foreground">
-            Kami hanya memakai nama dan foto profil dari Google.
-          </p>
         </div>
       </main>
     )
@@ -108,7 +102,7 @@ function App() {
 
   if (!me) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-background text-foreground">
+      <main className="flex h-full items-center justify-center bg-background text-foreground">
         <p role="status" className="text-sm text-muted-foreground">
           Memuat…
         </p>
@@ -148,8 +142,8 @@ function Onboarding({ onDone }: { onDone: (me: Me) => void }) {
   }
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-background px-6 py-10 text-foreground">
-      <form noValidate onSubmit={(event) => void submit(event)} className="w-full max-w-sm space-y-5">
+    <main className="flex h-full flex-col overflow-y-auto bg-background px-6 py-10 text-foreground">
+      <form noValidate onSubmit={(event) => void submit(event)} className="m-auto w-full max-w-sm space-y-5">
         <div className="space-y-2 text-center">
           <h1 className="text-2xl font-semibold tracking-tight">Pilih username</h1>
           <p className="text-sm text-muted-foreground">
