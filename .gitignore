@@ -1,0 +1,21 @@
+# secrets — jangan pernah commit
+context/*client_secret*.json
+.env
+.env.local
+*.pem
+
+# go
+backend/bin/
+backend/*.exe
+backend/wilwoop.exe
+
+# node
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# editor / os
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

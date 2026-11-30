@@ -1,0 +1,41 @@
+# wilwoop
+
+Web chat real-time + video call 1-on-1, mirip WhatsApp, mobile first. Login hanya lewat Google OAuth, kontak ditambahkan lewat username.
+
+- `context/spec-chat-video-call.md` — spec final (mengalahkan dokumen rencana lama)
+- `context/implementation-plan-chat-video-call.md` — rencana awal, sebagian sudah diganti spec
+
+## Struktur
+
+```
+/backend    Go (net/http, gorilla/websocket, oauth2) + PostgreSQL
+/frontend   React + Vite + Tailwind + shadcn/ui
+```
+
+## Menjalankan (dev)
+
+```bat
+:: terminal 1
+cd backend
+go run .
+
+:: terminal 2
+cd frontend
+npm install
+npm run dev
+```
+
+Backend di `http://localhost:8080`, frontend di `http://localhost:5173` dengan proxy ke backend.
+
+Vite juga mendengarkan di semua interface (`host: true`), jadi HP di Wi-Fi yang sama bisa membuka `http://<IP-komputer>:5173`. Alamatnya dicetak saat `npm run dev` (baris `Network`). Login Google dari perangkat itu **belum bisa** karena redirect URI OAuth terdaftar untuk `localhost:8080` saja.
+
+## Konfigurasi
+
+Salin `.env.example` menjadi `.env` lalu isi. Secret tidak boleh di-commit.
+
+- Google OAuth client: buat di Google Cloud Console, daftarkan redirect `http://localhost:8080/auth/google/callback` untuk dev.
+- `context/client_secret_*.json` adalah kredensial asli Google dan sudah masuk `.gitignore`. Jangan commit, jangan tempel isinya ke chat.
+
+## Status
+
+Tahap 1 (setup) dan tahap 2 (database) selesai. Backend sekarang punya login Google, sesi JWT, dan username. Login lewat browser belum diuji karena butuh akun Google; endpoint yang bisa diuji tanpa Google sudah lulus. Berikutnya tahap kontak.
