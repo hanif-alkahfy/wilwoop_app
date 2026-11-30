@@ -1,6 +1,14 @@
 // Cache hanya shell statis. Request API dan /ws tidak pernah disentuh.
-const CACHE = 'wilwoop-v1'
-const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
+const CACHE = 'wilwoop-v2'
+const SHELL = [
+  '/',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-512.png',
+  '/icon-180.png',
+]
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
