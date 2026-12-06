@@ -58,6 +58,16 @@ func TestRelayOfferAnswerIce(t *testing.T) {
 	}
 
 	if err := ca.WriteJSON(map[string]any{
+		"type": "call-camera", "to": b.ID, "payload": map[string]any{"on": false},
+	}); err != nil {
+		t.Fatalf("kirim call-camera: %v", err)
+	}
+	cam := readUntil(t, cb, "call-camera")
+	if framePayload(t, cam)["on"] != false {
+		t.Fatalf("call-camera tidak diteruskan: %+v", cam)
+	}
+
+	if err := ca.WriteJSON(map[string]any{
 		"type": "call-end", "to": b.ID, "payload": map[string]any{"reason": "hangup"},
 	}); err != nil {
 		t.Fatalf("kirim call-end: %v", err)

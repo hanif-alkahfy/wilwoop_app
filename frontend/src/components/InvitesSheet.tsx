@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, assetUrl, errorMessage } from '@/lib/api'
 import { initials } from '@/lib/format'
 import type { ContactRequest } from '@/types'
@@ -15,6 +15,10 @@ export function InvitesSheet({ requests, onClose, onChanged }: Props) {
   const [list, setList] = useState<ContactRequest[] | null>(requests)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (requests) setList(requests)
+  }, [requests])
 
   const respond = async (request: ContactRequest, action: 'accept' | 'reject') => {
     setBusyId(request.id)

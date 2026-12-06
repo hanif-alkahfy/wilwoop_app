@@ -10,6 +10,7 @@ export type Call = {
   remoteStream: MediaStream | null
   muted: boolean
   cameraOff: boolean
+  peerCameraOff: boolean
   startedAt: number | null
   timerEndsAt: number | null
   graceEndsAt: number | null
@@ -27,6 +28,13 @@ export type Call = {
 
 const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
 const IN_CALL: readonly CallPhase[] = ['calling', 'ringing', 'active']
+const NO_MEDIA = 'Video call butuh koneksi aman (HTTPS). Buka aplikasi lewat https://, bukan IP LAN http.'
+
+// getUserMedia hanya tersedia di secure context; di http LAN (HP) navigator.mediaDevices undefined.
+async function requestMedia(): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error(NO_MEDIA)
+  return navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+}
 
 function mediaError(err: unknown): string {
   const name = err instanceof DOMException ? err.name : ''
@@ -59,6 +67,7 @@ export function useCall(meId: string): Call {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
   const [muted, setMuted] = useState(false)
   const [cameraOff, setCameraOff] = useState(false)
+  const [peerCameraOff, setPeerCameraOff] = useState(false)
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [timerEndsAt, setTimerEndsAt] = useState<number | null>(null)
   const [graceEndsAt, setGraceEndsAt] = useState<number | null>(null)
@@ -72,6 +81,7 @@ export function useCall(meId: string): Call {
   const cameraOffRef = useRef(false)
   const pendingOfferRef = useRef<RTCSessionDescriptionInit | null>(null)
   const queuedIceRef = useRef<RTCIceCandidateInit[]>([])
+  const previewRef = useRef<Promise<MediaStream | null> | null>(null)
 
   const movePhase = useCallback((next: CallPhase) => {
     phaseRef.current = next
@@ -91,8 +101,10 @@ export function useCall(meId: string): Call {
     localRef.current = null
     pendingOfferRef.current = null
     queuedIceRef.current = []
+    previewRef.current = null
     setLocalStream(null)
     setRemoteStream(null)
+    setPeerCameraOff(false)
   }, [])
 
   const finish = useCallback(
@@ -148,6 +160,22 @@ export function useCall(meId: string): Call {
     [finish, sendEnd],
   )
 
+  // Ambil kamera + mikrofon saat dering supaya layar panggilan masuk menampilkan preview.
+  const armPreview = useCallback((peer: string) => {
+    if (localRef.current) return
+    previewRef.current = requestMedia()
+      .then((stream) => {
+        if (phaseRef.current !== 'ringing' || peerRef.current !== peer) {
+          stream.getTracks().forEach((track) => track.stop())
+          return null
+        }
+        localRef.current = stream
+        setLocalStream(stream)
+        return stream
+      })
+      .catch(() => null)
+  }, [])
+
   const start = useCallback(
     async (peer: string) => {
       if (IN_CALL.includes(phaseRef.current)) return
@@ -164,7 +192,7 @@ export function useCall(meId: string): Call {
       movePhase('calling')
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+        const stream = await requestMedia()
         if (phaseRef.current !== 'calling' || peerRef.current !== peer) {
           stream.getTracks().forEach((track) => track.stop())
           return
@@ -195,9 +223,15 @@ export function useCall(meId: string): Call {
     if (!peer || !offer || phaseRef.current !== 'ringing') return
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+      let stream = localRef.current
+      if (!stream) stream = await (previewRef.current ?? null)
+      if (!stream) {
+        if (phaseRef.current !== 'ringing') return
+        stream = await requestMedia()
+      }
+      previewRef.current = null
       if (phaseRef.current !== 'ringing') {
-        stream.getTracks().forEach((track) => track.stop())
+        if (localRef.current !== stream) stream.getTracks().forEach((track) => track.stop())
         return
       }
       localRef.current = stream
@@ -260,6 +294,8 @@ export function useCall(meId: string): Call {
       track.enabled = !next
     })
     setCameraOff(next)
+    const peer = peerRef.current
+    if (peer) socket.send({ type: 'call-camera', to: peer, payload: { on: !next } })
   }, [])
 
   const setTimer = useCallback((minutes: number) => {
@@ -296,7 +332,15 @@ export function useCall(meId: string): Call {
         cameraOffRef.current = false
         setMuted(false)
         setCameraOff(false)
+        setPeerCameraOff(false)
         movePhase('ringing')
+        armPreview(frame.from)
+        return
+      }
+
+      if (frame.type === 'call-camera') {
+        if (frame.from !== peer) return
+        setPeerCameraOff(!frame.payload.on)
         return
       }
 
@@ -373,7 +417,7 @@ export function useCall(meId: string): Call {
         )
       }
     })
-  }, [finish, meId, movePhase, sendEnd])
+  }, [armPreview, finish, meId, movePhase, sendEnd])
 
   // Sinyal panggilan butuh WebSocket; kalau putus, akhiri daripada menggantung.
   useEffect(() => {
@@ -423,6 +467,7 @@ export function useCall(meId: string): Call {
     remoteStream,
     muted,
     cameraOff,
+    peerCameraOff,
     startedAt,
     timerEndsAt,
     graceEndsAt,

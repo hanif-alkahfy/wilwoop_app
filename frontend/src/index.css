@@ -125,6 +125,7 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
     }
   /* PWA: halaman tidak ikut ter-scroll/bounce; hanya area di dalam app. */
   html,

@@ -23,11 +23,12 @@
       <stop offset="0" stop-color="#F0F9FF"/>
       <stop offset="1" stop-color="#DBEAFE"/>
     </linearGradient>
+    <clipPath id="round"><circle cx="256" cy="256" r="256"/></clipPath>
   </defs>
 
   <circle cx="256" cy="256" r="256" fill="url(#bg)"/>
 
-  <g transform="translate(256 256) scale(0.72) translate(-256 -253)">
+  <g transform="translate(256 256) scale(0.9) translate(-256 -250)" clip-path="url(#round)">
     <g filter="url(#shadow)">
       <rect x="64" y="56" width="384" height="328" rx="108" fill="url(#bubble)"/>
       <path d="M122 340 Q114 412 70 444 Q156 436 222 372 Z" fill="url(#bubble)" stroke="url(#bubble)" stroke-width="10" stroke-linejoin="round"/>

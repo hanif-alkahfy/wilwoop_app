@@ -16,6 +16,9 @@ function App() {
   const [screen, setScreen] = useState<Screen>('loading')
   const [me, setMe] = useState<Me | null>(null)
   const [loginError, setLoginError] = useState<string | null>(null)
+  const [devUsername, setDevUsername] = useState('')
+  const [devSaving, setDevSaving] = useState(false)
+  const [devError, setDevError] = useState<string | null>(null)
   const socketStatus = useSocketStatus()
 
   useEffect(() => {
@@ -46,6 +49,11 @@ function App() {
     void checkSession()
   }, [checkSession])
 
+  // Splash dari index.html dilepas setelah React sempat tampil.
+  useEffect(() => {
+    document.getElementById('splash')?.remove()
+  }, [])
+
   const logout = useCallback(async () => {
     try {
       await api('/auth/logout', { method: 'POST' })
@@ -57,14 +65,26 @@ function App() {
     setScreen('login')
   }, [])
 
+  // Login tanpa Google untuk dev/LAN; backend hanya membuka /auth/dev kalau DEV_LOGIN=true.
+  const devLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setDevSaving(true)
+    setDevError(null)
+    try {
+      await api('/auth/dev', {
+        method: 'POST',
+        body: JSON.stringify({ username: devUsername.trim().toLowerCase() }),
+      })
+      await checkSession()
+    } catch (err) {
+      setDevError(errorMessage(err))
+    } finally {
+      setDevSaving(false)
+    }
+  }
+
   if (screen === 'loading') {
-    return (
-      <main className="flex h-full items-center justify-center bg-background text-foreground">
-        <p role="status" className="text-sm text-muted-foreground">
-          Memuat…
-        </p>
-      </main>
-    )
+    return <LoadingScreen />
   }
 
   if (screen === 'login') {
@@ -76,6 +96,42 @@ function App() {
             wilwoop
           </div>
           <LoginForm />
+          {import.meta.env.DEV ? (
+            <form
+              onSubmit={(event) => void devLogin(event)}
+              className="space-y-2 border-t pt-4"
+            >
+              <p className="text-xs text-muted-foreground">
+                Login lokal (DEV_LOGIN): masuk sebagai username yang sudah ada, tanpa Google.
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  value={devUsername}
+                  onChange={(event) => setDevUsername(event.target.value)}
+                  placeholder="username"
+                  aria-label="Username untuk login lokal"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={20}
+                  className="h-11"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  className="h-11 shrink-0"
+                  disabled={devSaving}
+                >
+                  {devSaving ? 'Masuk…' : 'Masuk'}
+                </Button>
+              </div>
+              {devError ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {devError}
+                </p>
+              ) : null}
+            </form>
+          ) : null}
           {loginError ? (
             <div role="alert" className="space-y-2 text-center">
               <p className="text-sm text-destructive">{loginError}</p>
@@ -101,16 +157,24 @@ function App() {
   }
 
   if (!me) {
-    return (
-      <main className="flex h-full items-center justify-center bg-background text-foreground">
-        <p role="status" className="text-sm text-muted-foreground">
-          Memuat…
-        </p>
-      </main>
-    )
+    return <LoadingScreen />
   }
 
   return <Home me={me} onMeChange={setMe} onLogout={logout} />
+}
+
+function LoadingScreen() {
+  return (
+    <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">
+      <img src="/icon.svg" alt="" className="size-24" />
+      <div className="text-center">
+        <p className="text-lg font-semibold tracking-tight">Willwoop</p>
+        <p role="status" className="text-sm text-muted-foreground">
+          Memuat…
+        </p>
+      </div>
+    </main>
+  )
 }
 
 function Onboarding({ onDone }: { onDone: (me: Me) => void }) {
@@ -118,7 +182,6 @@ function Onboarding({ onDone }: { onDone: (me: Me) => void }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const normalized = username.trim().toLowerCase()
-  const preview = normalized || 'username'
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -159,20 +222,16 @@ function Onboarding({ onDone }: { onDone: (me: Me) => void }) {
             id="username"
             value={username}
             onChange={(event) => setUsername(event.target.value)}
-            placeholder="mis. hanif_"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
             maxLength={20}
             className="h-11"
             aria-invalid={error ? true : undefined}
-            aria-describedby="username-help username-preview"
+            aria-describedby="username-help"
           />
           <p id="username-help" className="text-xs text-muted-foreground">
             3–20 karakter: huruf kecil a–z, angka, atau garis bawah.
-          </p>
-          <p id="username-preview" className="text-sm">
-            wilwoop/<span className="font-medium break-all">{preview}</span>
           </p>
         </div>
 

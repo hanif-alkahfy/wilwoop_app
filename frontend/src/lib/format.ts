@@ -25,7 +25,7 @@ export function clockTime(iso: string): string {
   return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
 }
 
-// Label pemisah hari ala WhatsApp: Hari ini, Kemarin, nama hari (<=6 hari), lalu tanggal.
+// Label pemisah hari: Hari ini, Kemarin, nama hari (2–6 hari), lalu tanggal "1 Jan 2026".
 export function dayLabel(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
@@ -34,13 +34,12 @@ export function dayLabel(iso: string): string {
   const days = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000)
   if (days === 0) return 'Hari ini'
   if (days === 1) return 'Kemarin'
-  if (days > 1 && days < 7) {
+  if (days < 7) {
     return new Intl.DateTimeFormat('id-ID', { weekday: 'long' }).format(date)
   }
-  const sameYear = date.getFullYear() === today.getFullYear()
   return new Intl.DateTimeFormat('id-ID', {
     day: 'numeric',
-    month: 'long',
-    ...(sameYear ? {} : { year: 'numeric' }),
+    month: 'short',
+    year: 'numeric',
   }).format(date)
 }

@@ -11,6 +11,7 @@ const proxy = {
   '/contacts': { target: backend },
   '/contacts/requests': { target: backend },
   '/conversations': { target: backend },
+  '/profiles': { target: backend },
   '/messages': { target: backend },
   '/calls': { target: backend },
   '/avatars': { target: backend },

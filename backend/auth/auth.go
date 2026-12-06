@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -45,6 +46,7 @@ type Config struct {
 	CookieSecure bool
 	FrontendURL  string
 	AvatarDir    string
+	DevLogin     bool // aktifkan POST /auth/dev (login tanpa Google, khusus dev/LAN)
 }
 
 // User adalah data user yang aman dikirim ke klien.
@@ -104,6 +106,9 @@ func New(pool *pgxpool.Pool, cfg Config) (*Handler, error) {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/google", h.start)
 	mux.HandleFunc("GET /auth/google/callback", h.callback)
+	if h.cfg.DevLogin {
+		mux.HandleFunc("POST /auth/dev", h.devLogin)
+	}
 	mux.HandleFunc("POST /auth/logout", h.logout)
 	mux.HandleFunc("GET /me", h.me)
 	mux.HandleFunc("POST /me/username", h.setUsername)
@@ -223,10 +228,19 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := signSession(h.cfg.JWTSecret, u.ID, h.now())
-	if err != nil {
+	if err := h.setSession(w, u); err != nil {
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "gagal membuat sesi")
 		return
+	}
+	slog.Info("login", "user", u.ID, "has_username", u.HasUsername())
+	http.Redirect(w, r, h.frontendURL(r), http.StatusFound)
+}
+
+// setSession membuat JWT dan memasang cookie sesi.
+func (h *Handler) setSession(w http.ResponseWriter, u User) error {
+	token, err := signSession(h.cfg.JWTSecret, u.ID, h.now())
+	if err != nil {
+		return err
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
@@ -237,8 +251,58 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		Secure:   h.cfg.CookieSecure,
 		SameSite: http.SameSiteLaxMode,
 	})
-	slog.Info("login", "user", u.ID, "has_username", u.HasUsername())
-	http.Redirect(w, r, h.frontendURL(r), http.StatusFound)
+	return nil
+}
+
+// devLogin login tanpa Google sebagai user yang sudah punya username.
+// Hanya didaftarkan kalau DEV_LOGIN=true; untuk membuka aplikasi dari device lain di LAN.
+func (h *Handler) devLogin(w http.ResponseWriter, r *http.Request) {
+	// Tolak host publik (mis. tunnel) supaya bypass ini tetap hanya untuk LAN/localhost.
+	if !devLoginAllowed(r.Host) {
+		slog.Warn("dev login ditolak: bukan host LAN", "host", r.Host)
+		http.NotFound(w, r)
+		return
+	}
+	var body struct {
+		Username string `json:"username"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "body_invalid", "body harus JSON {username}")
+		return
+	}
+	var u User
+	err := h.pool.QueryRow(r.Context(),
+		`select id, username, email, display_name, avatar_url from users where username = $1`,
+		normalizeUsername(body.Username)).
+		Scan(&u.ID, &u.Username, &u.Email, &u.DisplayName, &u.AvatarURL)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpx.WriteErr(w, http.StatusNotFound, "user_not_found", "username tidak ditemukan")
+			return
+		}
+		slog.Error("dev login gagal", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "db", "gagal membaca user")
+		return
+	}
+	if err := h.setSession(w, u); err != nil {
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "gagal membuat sesi")
+		return
+	}
+	slog.Info("dev login", "user", u.ID)
+	httpx.WriteJSON(w, http.StatusOK, meResponse{User: u, HasUsername: u.HasUsername()})
+}
+
+// devLoginAllowed hanya untuk localhost, IP private, atau hostname mDNS (.local).
+func devLoginAllowed(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
 func (h *Handler) logout(w http.ResponseWriter, _ *http.Request) {

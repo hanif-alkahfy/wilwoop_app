@@ -62,3 +62,14 @@ create table if not exists calls (
 );
 create index if not exists calls_caller on calls (caller_id, started_at desc);
 create index if not exists calls_callee on calls (callee_id, started_at desc);
+
+-- Notes di halaman profil, berlaku 24 jam (expires_at > now()).
+create table if not exists profile_notes (
+  user_id    uuid primary key references users(id) on delete cascade,
+  emoji      text not null,
+  body       text not null check (char_length(body) between 1 and 80),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists profile_notes_expires
+  on profile_notes (expires_at);

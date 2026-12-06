@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bell,
   ChevronRight,
+  GalleryHorizontalEnd,
+  LayoutList,
   LogOut,
   MessageCircle,
   Palette,
@@ -11,6 +13,7 @@ import {
   PhoneOutgoing,
   User,
   UserPen,
+  UserRoundPlus,
   UserPlus,
 } from 'lucide-react'
 import { api, assetUrl, errorMessage } from '@/lib/api'
@@ -26,6 +29,8 @@ import type {
   Conversation,
   LastMessage,
   Me,
+  ProfileDetail,
+  ProfileNote,
   User as Peer,
 } from '@/types'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -33,10 +38,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Chat } from '@/components/Chat'
+import { ChatCarousel } from '@/components/ChatCarousel'
 import { CallOverlay } from '@/components/CallOverlay'
 import { EditProfileSheet } from '@/components/EditProfileSheet'
+import { FriendProfile } from '@/components/FriendProfile'
 import { InvitesSheet } from '@/components/InvitesSheet'
 import { NewChatSheet } from '@/components/NewChatSheet'
+import { NoteSheet } from '@/components/NoteSheet'
 
 type Tab = 'calls' | 'chats' | 'profile'
 
@@ -47,11 +55,18 @@ type Props = {
 }
 
 const CHAT_PREFIX = '/chat/'
+const PROFILE_PREFIX = '/u/'
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 
 function peerIDFromPath(): string | null {
   if (!location.pathname.startsWith(CHAT_PREFIX)) return null
   const id = location.pathname.slice(CHAT_PREFIX.length)
+  return UUID_PATTERN.test(id) ? id : null
+}
+
+function profileIDFromPath(): string | null {
+  if (!location.pathname.startsWith(PROFILE_PREFIX)) return null
+  const id = location.pathname.slice(PROFILE_PREFIX.length)
   return UUID_PATTERN.test(id) ? id : null
 }
 
@@ -62,6 +77,7 @@ export function Home({ me, onMeChange, onLogout }: Props) {
     return saved === 'calls' || saved === 'profile' ? saved : 'chats'
   })
   const [activePeerId, setActivePeerId] = useState<string | null>(() => peerIDFromPath())
+  const [profilePeerId, setProfilePeerId] = useState<string | null>(() => profileIDFromPath())
   const [conversations, setConversations] = useState<Conversation[] | null>(null)
   const [conversationsError, setConversationsError] = useState<string | null>(null)
   const [contacts, setContacts] = useState<Contact[] | null>(null)
@@ -81,6 +97,11 @@ export function Home({ me, onMeChange, onLogout }: Props) {
   const [theme, setThemeState] = useState<Theme>(() => getTheme())
   const [notifyNotice, setNotifyNotice] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
+  const [myNote, setMyNote] = useState<ProfileNote | null>(null)
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [chatView, setChatView] = useState<'carousel' | 'list'>(() =>
+    localStorage.getItem('wilwoop:chat-view') === 'list' ? 'list' : 'carousel',
+  )
   const [interrupted, setInterrupted] = useState<{ peerId: string } | null>(() => {
     try {
       const raw = sessionStorage.getItem('wilwoop:call-interrupted')
@@ -99,6 +120,9 @@ export function Home({ me, onMeChange, onLogout }: Props) {
   const activePeerIdRef = useRef<string | null>(activePeerId)
   const conversationsRef = useRef<Conversation[] | null>(null)
   const notifyRef = useRef(notify)
+  const preCallPeerRef = useRef<string | null>(null)
+  const callPhaseRef = useRef(call.phase)
+  const returnedFromCallRef = useRef(false)
 
   const activePeer = useMemo(() => {
     if (!activePeerId) return null
@@ -113,14 +137,59 @@ export function Home({ me, onMeChange, onLogout }: Props) {
     activePeerIdRef.current = activePeerId
   }, [activePeerId])
 
+  // Setelah panggilan berakhir, kembali ke halaman chat yang terbuka sebelum panggilan.
+  useEffect(() => {
+    const prev = callPhaseRef.current
+    callPhaseRef.current = call.phase
+    const inCall =
+      call.phase === 'calling' || call.phase === 'ringing' || call.phase === 'active'
+    const wasInCall = prev === 'calling' || prev === 'ringing' || prev === 'active'
+
+    if (!wasInCall && inCall) {
+      preCallPeerRef.current = activePeerIdRef.current
+      returnedFromCallRef.current = false
+      return
+    }
+
+    const goToPreCallChat = () => {
+      if (returnedFromCallRef.current) return
+      returnedFromCallRef.current = true
+      const peer = preCallPeerRef.current
+      if (!peer) return
+      setActivePeerId(peer)
+      setTab('chats')
+      if (location.pathname !== CHAT_PREFIX + peer) {
+        history.replaceState({}, '', CHAT_PREFIX + peer)
+      }
+    }
+
+    if (call.phase === 'ended') {
+      // beri waktu membaca alasan berakhir, lalu tutup sendiri
+      const timer = window.setTimeout(() => {
+        goToPreCallChat()
+        call.dismiss()
+      }, 2000)
+      return () => window.clearTimeout(timer)
+    }
+
+    if (call.phase === 'idle' && (wasInCall || prev === 'ended')) {
+      goToPreCallChat()
+    }
+  }, [call.phase, call.dismiss])
+
   useEffect(() => {
     localStorage.setItem('wilwoop:tab', tab)
   }, [tab])
 
   useEffect(() => {
+    localStorage.setItem('wilwoop:chat-view', chatView)
+  }, [chatView])
+
+  useEffect(() => {
     const onPop = () => {
       const id = peerIDFromPath()
       setActivePeerId(id)
+      setProfilePeerId(profileIDFromPath())
       if (id) setTab('chats')
     }
     window.addEventListener('popstate', onPop)
@@ -196,6 +265,15 @@ export function Home({ me, onMeChange, onLogout }: Props) {
     }
   }, [])
 
+  const loadMyNote = useCallback(async () => {
+    try {
+      const data = await api<ProfileDetail>(`/profiles/${me.id}`)
+      setMyNote(data.note)
+    } catch {
+      // bubble tetap bisa dibuka walau gagal memuat note lama
+    }
+  }, [me.id])
+
   const loadRequests = useCallback(async () => {    try {
       const data = await api<{ requests: ContactRequest[] }>('/contacts/requests')
       setRequests(data.requests)
@@ -233,6 +311,10 @@ export function Home({ me, onMeChange, onLogout }: Props) {
   }, [tab, loadCalls])
 
   useEffect(() => {
+    if (tab === 'profile') void loadMyNote()
+  }, [tab, loadMyNote])
+
+  useEffect(() => {
     if (call.phase === 'idle') void loadCalls()
   }, [call.phase, loadCalls])
 
@@ -247,6 +329,21 @@ export function Home({ me, onMeChange, onLogout }: Props) {
 
   useEffect(() => {
     return socket.onFrame((frame) => {
+      if (frame.type === 'contact-request') {
+        void loadRequests()
+        return
+      }
+
+      if (frame.type === 'note') {
+        setConversations(
+          (prev) =>
+            prev?.map((c) =>
+              c.user.id === frame.from ? { ...c, note: frame.payload.note } : c,
+            ) ?? prev,
+        )
+        return
+      }
+
       if (frame.type === 'presence') {
         setContacts((prev) =>
           prev?.map((c) =>
@@ -271,7 +368,11 @@ export function Home({ me, onMeChange, onLogout }: Props) {
         const sender =
           conversationsRef.current?.find((c) => c.user.id === frame.from)?.user.display_name ??
           'Pesan baru'
-        new Notification(sender, { body: payload.body, tag: `wilwoop-${frame.from}` })
+        try {
+          new Notification(sender, { body: payload.body, tag: `wilwoop-${frame.from}` })
+        } catch {
+          // iOS Safari tidak mendukung konstruktor Notification; jangan sampai frame handler gagal.
+        }
       }
 
       const known = conversationsRef.current?.some((c) => c.user.id === frame.from)
@@ -298,7 +399,7 @@ export function Home({ me, onMeChange, onLogout }: Props) {
         return [updated, ...prev.slice(0, index), ...prev.slice(index + 1)]
       })
     })
-  }, [me.id, loadConversations])
+  }, [me.id, loadConversations, loadRequests])
 
   const totalUnread = useMemo(
     () => conversations?.reduce((sum, c) => sum + c.unread, 0) ?? 0,
@@ -308,9 +409,9 @@ export function Home({ me, onMeChange, onLogout }: Props) {
   const pendingInvites = requests?.length ?? 0
 
   useEffect(() => {
-    document.title = totalUnread > 0 ? `(${totalUnread}) wilwoop` : 'wilwoop'
+    document.title = totalUnread > 0 ? `(${totalUnread}) Willwoop` : 'Willwoop'
     return () => {
-      document.title = 'wilwoop'
+      document.title = 'Willwoop'
     }
   }, [totalUnread])
 
@@ -349,6 +450,7 @@ export function Home({ me, onMeChange, onLogout }: Props) {
 
   const openConversation = (user: Peer) => {
     setActivePeerId(user.id)
+    setProfilePeerId(null)
     if (location.pathname !== CHAT_PREFIX + user.id) {
       history.pushState({}, '', CHAT_PREFIX + user.id)
     }
@@ -359,7 +461,19 @@ export function Home({ me, onMeChange, onLogout }: Props) {
 
   const closeConversation = () => {
     setActivePeerId(null)
+    setProfilePeerId(null)
     if (location.pathname !== '/') history.replaceState({}, '', '/')
+  }
+
+  const openProfile = (id: string) => {
+    setProfilePeerId(id)
+    history.pushState({}, '', PROFILE_PREFIX + id)
+  }
+
+  const closeProfile = () => {
+    setProfilePeerId(null)
+    const target = activePeerIdRef.current ? CHAT_PREFIX + activePeerIdRef.current : '/'
+    if (location.pathname !== target) history.replaceState({}, '', target)
   }
 
   const addContactByName = useCallback(
@@ -463,6 +577,7 @@ export function Home({ me, onMeChange, onLogout }: Props) {
         type="button"
         onClick={() => {
           setTab(id)
+          setProfilePeerId(null)
           if (id !== 'chats') {
             setActivePeerId(null)
             if (location.pathname !== '/') history.replaceState({}, '', '/')
@@ -471,7 +586,7 @@ export function Home({ me, onMeChange, onLogout }: Props) {
         aria-current={active ? 'page' : undefined}
         aria-label={label}
         className={cn(
-          'flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors focus-visible:bg-muted focus-visible:outline-none',
+          'flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors focus-visible:bg-muted focus-visible:outline-none',
           active ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
         )}
       >
@@ -571,7 +686,10 @@ export function Home({ me, onMeChange, onLogout }: Props) {
   )
 
   const renderChats = () => (
-    <section aria-label="Daftar percakapan" className="pb-24">
+    <section
+      aria-label="Daftar percakapan"
+      className={cn('pb-24', chatView === 'carousel' && 'max-md:h-full max-md:pb-0')}
+    >
       {conversationsError ? (
         errorBox(conversationsError, () => void loadConversations())
       ) : conversations === null ? (
@@ -588,7 +706,18 @@ export function Home({ me, onMeChange, onLogout }: Props) {
           </Button>
         </div>
       ) : (
-        conversations.map(renderConversation)
+        <>
+          <div className={cn('h-full', chatView === 'carousel' ? 'md:hidden' : 'hidden')}>
+            <ChatCarousel
+              conversations={conversations}
+              onlineIds={onlineIds}
+              onOpen={openConversation}
+            />
+          </div>
+          <div className={cn(chatView === 'list' ? 'block' : 'hidden md:block')}>
+            {conversations.map(renderConversation)}
+          </div>
+        </>
       )}
     </section>
   )
@@ -596,9 +725,26 @@ export function Home({ me, onMeChange, onLogout }: Props) {
   const renderProfile = () => (
     <section aria-label="Profile" className="pb-6">
       <div className="flex flex-col items-center gap-1 px-5 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-5 text-center">
-        <Avatar size="lg" className="size-20" style={{ width: '5rem', height: '5rem' }}>
+        <button
+          type="button"
+          onClick={() => setNoteOpen(true)}
+          aria-label={myNote ? 'Edit notes' : 'Tulis notes'}
+          className="mb-1 max-w-[75%] truncate rounded-2xl border bg-card px-3 py-1.5 text-xs shadow-sm transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+        >
+          {myNote ? (
+            <>
+              <span className="mr-1" aria-hidden>
+                {myNote.emoji}
+              </span>
+              {myNote.body}
+            </>
+          ) : (
+            <span className="text-muted-foreground">Tulis notes…</span>
+          )}
+        </button>
+        <Avatar size="lg" className="size-28" style={{ width: '7rem', height: '7rem' }}>
           {me.avatar_url ? <AvatarImage src={assetUrl(me.avatar_url)} alt="" /> : null}
-          <AvatarFallback className="text-2xl">{initials(me.display_name)}</AvatarFallback>
+          <AvatarFallback className="text-3xl">{initials(me.display_name)}</AvatarFallback>
         </Avatar>
         <p className="mt-2 text-lg font-semibold">{me.display_name}</p>
         <p className="text-sm text-muted-foreground">
@@ -699,29 +845,49 @@ export function Home({ me, onMeChange, onLogout }: Props) {
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
-      <div className="flex min-h-0 flex-1 md:grid md:grid-cols-[20rem_minmax(0,1fr)]">
+      <div className="mx-3 flex min-h-0 flex-1 bg-background md:mx-0 md:grid md:grid-cols-[20rem_minmax(0,1fr)]">
         <aside
           className={cn(
             'relative flex min-h-0 w-full flex-col border-border md:border-r',
-            activePeer ? 'hidden md:flex' : 'flex',
+            activePeer || profilePeerId ? 'hidden md:flex' : 'flex',
           )}
         >
           {tab !== 'profile' ? (
-            <header className="relative shrink-0 px-4 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-3">
+            <header className="relative mb-3 shrink-0 px-4 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-3">
               <h1 className="text-2xl font-bold tracking-tight">
                 {tab === 'calls' ? 'Calls' : 'Chats'}
               </h1>
               {tab === 'chats' ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="absolute top-[calc(1.5rem+env(safe-area-inset-top))] right-4 size-10"
-                  onClick={() => setSheetOpen(true)}
-                  aria-label="Tambah kontak"
-                >
-                  <UserPlus className="size-5" aria-hidden />
-                </Button>
+                <div className="absolute top-[calc(1.5rem+env(safe-area-inset-top))] right-4 flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-10 md:hidden"
+                    onClick={() =>
+                      setChatView((view) => (view === 'carousel' ? 'list' : 'carousel'))
+                    }
+                    aria-label={
+                      chatView === 'carousel' ? 'Tampilkan daftar' : 'Tampilkan carousel'
+                    }
+                  >
+                    {chatView === 'carousel' ? (
+                      <LayoutList className="size-5" aria-hidden />
+                    ) : (
+                      <GalleryHorizontalEnd className="size-5" aria-hidden />
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-10"
+                    onClick={() => setSheetOpen(true)}
+                    aria-label="Tambah kontak"
+                  >
+                    <UserRoundPlus className="size-5" aria-hidden />
+                  </Button>
+                </div>
               ) : null}
             </header>
           ) : null}
@@ -759,7 +925,7 @@ export function Home({ me, onMeChange, onLogout }: Props) {
 
           <nav
             aria-label="Navigasi utama"
-            className="flex shrink-0 items-stretch border-t pb-[env(safe-area-inset-bottom)]"
+            className="flex shrink-0 items-stretch border-t pb-0"
           >
             {navItem('calls', 'Calls', Phone)}
             {navItem('chats', 'Chats', MessageCircle, totalUnread)}
@@ -767,8 +933,15 @@ export function Home({ me, onMeChange, onLogout }: Props) {
           </nav>
         </aside>
 
-        <section className={cn('min-h-0 flex-1', activePeer ? 'flex' : 'hidden md:flex')}>
-          {activePeer ? (
+        <section
+          className={cn(
+            'min-h-0 flex-1',
+            activePeer || profilePeerId ? 'flex' : 'hidden md:flex',
+          )}
+        >
+          {profilePeerId ? (
+            <FriendProfile peerId={profilePeerId} onBack={closeProfile} />
+          ) : activePeer ? (
             <Chat
               key={activePeer.id}
               me={me}
@@ -778,6 +951,7 @@ export function Home({ me, onMeChange, onLogout }: Props) {
               onRead={handleRead}
               onSent={handleSent}
               onCall={() => call.start(activePeer.id)}
+              onProfile={() => openProfile(activePeer.id)}
             />
           ) : (
             <div className="hidden h-full w-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground md:flex">
@@ -816,7 +990,13 @@ export function Home({ me, onMeChange, onLogout }: Props) {
           onChanged={reloadAfterInviteChange}
         />
       ) : null}
-      <CallOverlay call={call} peer={callPeer} />
+      <NoteSheet
+        open={noteOpen}
+        note={myNote}
+        onClose={() => setNoteOpen(false)}
+        onSaved={setMyNote}
+      />
+      <CallOverlay call={call} peer={callPeer} me={me} />
     </div>
   )
 }

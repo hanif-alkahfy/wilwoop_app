@@ -59,7 +59,7 @@ func (c *client) handleCall(f inbound) {
 	switch f.Type {
 	case "offer":
 		c.hub.startCall(c, f)
-	case "answer", "ice-candidate":
+	case "answer", "ice-candidate", "call-camera":
 		c.hub.relayCall(c, f)
 	case "call-end":
 		reason := "hangup"

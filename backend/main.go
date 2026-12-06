@@ -16,6 +16,7 @@ import (
 	"wilwoop/db"
 	"wilwoop/env"
 	"wilwoop/presence"
+	"wilwoop/profiles"
 	"wilwoop/ws"
 )
 
@@ -58,10 +59,14 @@ func main() {
 		CookieSecure: os.Getenv("COOKIE_SECURE") == "true",
 		FrontendURL:  os.Getenv("FRONTEND_URL"),
 		AvatarDir:    os.Getenv("AVATAR_DIR"),
+		DevLogin:     os.Getenv("DEV_LOGIN") == "true",
 	})
 	if err != nil {
 		slog.Error("konfigurasi auth tidak lengkap", "err", err)
 		os.Exit(1)
+	}
+	if os.Getenv("DEV_LOGIN") == "true" {
+		slog.Warn("DEV_LOGIN aktif: login tanpa Google tersedia di POST /auth/dev; jangan pakai di produksi")
 	}
 
 	mux := http.NewServeMux()
@@ -69,9 +74,9 @@ func main() {
 	authHandler.Register(mux)
 
 	tracker := presence.New()
-	contacts.New(pool, authHandler, tracker).Register(mux)
-
 	hub := ws.New(authHandler, tracker, pool)
+	contacts.New(pool, authHandler, tracker, hub).Register(mux)
+	profiles.New(pool, authHandler, hub).Register(mux)
 	hub.Register(mux)
 
 	srv := &http.Server{

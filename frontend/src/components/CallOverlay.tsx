@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import {
   Mic,
   MicOff,
@@ -9,17 +9,21 @@ import {
   Timer,
   Video,
   VideoOff,
+  X,
 } from 'lucide-react'
 import { createRoot, type Root } from 'react-dom/client'
+import { assetUrl } from '@/lib/api'
 import type { Call } from '@/lib/call'
 import { initials } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { User } from '@/types'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 
 type Props = {
   call: Call
   peer: User | null
+  me: User
 }
 
 function formatDuration(ms: number): string {
@@ -36,6 +40,8 @@ function formatDuration(ms: number): string {
 const PRESET_MINUTES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 480, 720, 1440]
 const WHEEL_ITEM = 44
 const WHEEL_HEIGHT = WHEEL_ITEM * 3
+
+type PreviewCorner = 'tl' | 'tr' | 'bl' | 'br'
 
 function MinuteWheel({
   value,
@@ -219,19 +225,123 @@ function CallPip({
   )
 }
 
-export function CallOverlay({ call, peer }: Props) {
+export function CallOverlay({ call, peer, me }: Props) {
   const localRef = useRef<HTMLVideoElement>(null)
   const remoteRef = useRef<HTMLVideoElement>(null)
   const [now, setNow] = useState(() => Date.now())
   const [timerOpen, setTimerOpen] = useState(false)
   const [minutes, setMinutes] = useState(15)
   const [pipOpen, setPipOpen] = useState(false)
+  const [controlsVisible, setControlsVisible] = useState(true)
+  const [interactAt, setInteractAt] = useState(0)
   const pipWinRef = useRef<Window | null>(null)
   const pipRootRef = useRef<Root | null>(null)
   const pipSupported = !!getDocumentPip()
   const name = peer?.display_name ?? 'Kontak'
   const timerLeft = call.timerEndsAt ? Math.max(0, call.timerEndsAt - now) : null
   const graceLeft = call.graceEndsAt ? Math.max(0, call.graceEndsAt - now) : null
+  const showSelfPreview =
+    (call.phase === 'ringing' || call.phase === 'calling') && !!call.localStream
+  const [localBig, setLocalBig] = useState(false)
+  const bigUser = localBig ? me : peer
+  const bigCameraOff = localBig ? call.cameraOff : call.peerCameraOff
+  const smallUser = localBig ? peer : me
+  const smallCameraOff = localBig ? call.peerCameraOff : call.cameraOff
+  const [previewCorner, setPreviewCorner] = useState<PreviewCorner>('br')
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null)
+  const previewBoxRef = useRef<HTMLDivElement>(null)
+  const previewDragRef = useRef<{
+    startX: number
+    startY: number
+    originX: number
+    originY: number
+    moved: boolean
+  } | null>(null)
+
+  function onPreviewPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    const box = previewBoxRef.current
+    const parent = box?.parentElement
+    if (!box || !parent) return
+    const boxRect = box.getBoundingClientRect()
+    const parentRect = parent.getBoundingClientRect()
+    previewDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: boxRect.left - parentRect.left,
+      originY: boxRect.top - parentRect.top,
+      moved: false,
+    }
+    setDragPos({ x: boxRect.left - parentRect.left, y: boxRect.top - parentRect.top })
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  function onPreviewPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    const drag = previewDragRef.current
+    const box = previewBoxRef.current
+    const parent = box?.parentElement
+    if (!drag || !box || !parent) return
+    const dx = e.clientX - drag.startX
+    const dy = e.clientY - drag.startY
+    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) drag.moved = true
+    const margin = 12
+    const maxX = Math.max(margin, parent.clientWidth - box.offsetWidth - margin)
+    const maxY = Math.max(margin, parent.clientHeight - box.offsetHeight - margin)
+    setDragPos({
+      x: Math.min(Math.max(margin, drag.originX + dx), maxX),
+      y: Math.min(Math.max(margin, drag.originY + dy), maxY),
+    })
+  }
+
+  function onPreviewPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    const drag = previewDragRef.current
+    previewDragRef.current = null
+    setDragPos(null)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    if (!drag) return
+    if (!drag.moved) {
+      setLocalBig((big) => !big)
+      return
+    }
+    const box = previewBoxRef.current
+    const parent = box?.parentElement
+    if (!box || !parent) return
+    const boxRect = box.getBoundingClientRect()
+    const parentRect = parent.getBoundingClientRect()
+    const midX = parentRect.left + parentRect.width / 2
+    const midY = parentRect.top + parentRect.height / 2
+    const centerX = boxRect.left + boxRect.width / 2
+    const centerY = boxRect.top + boxRect.height / 2
+    setPreviewCorner(
+      `${centerY < midY ? 't' : 'b'}${centerX < midX ? 'l' : 'r'}` as PreviewCorner,
+    )
+  }
+
+  function onPreviewPointerCancel() {
+    previewDragRef.current = null
+    setDragPos(null)
+  }
+
+  const wakeControls = useCallback(() => {
+    setControlsVisible(true)
+    setInteractAt(Date.now())
+  }, [])
+
+  useEffect(() => {
+    if (call.phase !== 'active' || !controlsVisible) return
+    // jangan sembunyikan saat modal timer / popup konfirmasi terbuka
+    if (timerOpen || graceLeft !== null) return
+    const timer = window.setTimeout(() => setControlsVisible(false), 5000)
+    return () => window.clearTimeout(timer)
+  }, [call.phase, controlsVisible, timerOpen, graceLeft, interactAt])
+
+  useEffect(() => {
+    if (call.phase !== 'active') {
+      setControlsVisible(true)
+      setLocalBig(false)
+    }
+  }, [call.phase])
 
   function saveTimer(e: FormEvent) {
     e.preventDefault()
@@ -303,12 +413,16 @@ export function CallOverlay({ call, peer }: Props) {
   }, [])
 
   useEffect(() => {
-    if (localRef.current) localRef.current.srcObject = call.localStream
-  }, [call.localStream, call.phase])
+    if (!localRef.current) return
+    localRef.current.srcObject =
+      call.phase === 'active' && localBig ? call.remoteStream : call.localStream
+  }, [call.localStream, call.remoteStream, call.phase, localBig])
 
   useEffect(() => {
-    if (remoteRef.current) remoteRef.current.srcObject = call.remoteStream
-  }, [call.remoteStream, call.phase])
+    if (remoteRef.current) {
+      remoteRef.current.srcObject = localBig ? call.localStream : call.remoteStream
+    }
+  }, [call.localStream, call.remoteStream, call.phase, localBig])
 
   useEffect(() => {
     if (call.phase !== 'active') return
@@ -330,6 +444,7 @@ export function CallOverlay({ call, peer }: Props) {
         role="dialog"
         aria-modal="true"
         aria-label={`Panggilan video dengan ${name}`}
+        onClick={wakeControls}
         className="fixed inset-0 z-50 flex flex-col bg-neutral-950 text-white"
       >
         <div className="relative min-h-0 flex-1 bg-black">
@@ -337,15 +452,29 @@ export function CallOverlay({ call, peer }: Props) {
             ref={remoteRef}
             autoPlay
             playsInline
+            muted={localBig}
             className="size-full object-cover"
-            aria-label={`Video ${name}`}
+            aria-label={localBig ? 'Video kamu' : `Video ${name}`}
           />
-          {!call.remoteStream ? (
+          {!(localBig ? call.localStream : call.remoteStream) ? (
             <p className="absolute inset-0 flex items-center justify-center text-sm text-white/70">
               Menghubungkan video…
             </p>
           ) : null}
-          <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent p-3">
+          {bigCameraOff ? (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <Avatar className="size-28 ring-4 ring-white/15">
+                {bigUser?.avatar_url ? (
+                  <AvatarImage src={assetUrl(bigUser.avatar_url)} alt="" />
+                ) : null}
+                <AvatarFallback className="bg-white/10 text-3xl text-white">
+                  {initials(bigUser?.display_name ?? '?')}
+                </AvatarFallback>
+              </Avatar>
+            </div>
+          ) : null}
+          {controlsVisible ? (
+            <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent p-3">
             <div className="relative flex min-h-10 items-center justify-center">
               {pipSupported ? (
                 <button
@@ -380,50 +509,88 @@ export function CallOverlay({ call, peer }: Props) {
               ) : null}
             </div>
           </div>
-          <video
-            ref={localRef}
-            autoPlay
-            playsInline
-            muted
-            className="absolute right-3 bottom-3 h-36 w-28 rounded-xl border border-white/20 object-cover shadow-lg sm:h-44 sm:w-32"
-            aria-label="Video kamu"
-          />
+          ) : null}
+          <div
+            ref={previewBoxRef}
+            onPointerDown={onPreviewPointerDown}
+            onPointerMove={onPreviewPointerMove}
+            onPointerUp={onPreviewPointerUp}
+            onPointerCancel={onPreviewPointerCancel}
+            style={dragPos ? { left: dragPos.x, top: dragPos.y } : undefined}
+            className={cn(
+              'absolute z-20 h-36 w-28 touch-none overflow-hidden rounded-xl border border-white/20 shadow-lg sm:h-44 sm:w-32',
+              dragPos
+                ? 'cursor-grabbing'
+                : cn(
+                    'cursor-grab',
+                    previewCorner === 'tl' || previewCorner === 'bl' ? 'left-3' : 'right-3',
+                    previewCorner === 'tl' || previewCorner === 'tr'
+                      ? 'top-3'
+                      : controlsVisible
+                        ? 'bottom-24'
+                        : 'bottom-3',
+                  ),
+            )}
+          >
+            <video
+              ref={localRef}
+              autoPlay
+              playsInline
+              muted={!localBig}
+              className="size-full object-cover"
+              aria-label={localBig ? `Video ${name}` : 'Video kamu'}
+            />
+            {smallCameraOff ? (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black">
+                <Avatar className="size-16">
+                  {smallUser?.avatar_url ? (
+                    <AvatarImage src={assetUrl(smallUser.avatar_url)} alt="" />
+                  ) : null}
+                  <AvatarFallback className="bg-white/10 text-lg text-white">
+                    {initials(smallUser?.display_name ?? '?')}
+                  </AvatarFallback>
+                </Avatar>
+              </div>
+            ) : null}
+          </div>
         </div>
-        <div className="flex shrink-0 items-center justify-center gap-4 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <RoundButton
-            label={call.muted ? 'Nyalakan mikrofon' : 'Matikan mikrofon'}
-            pressed={call.muted}
-            onClick={call.toggleMute}
-          >
-            {call.muted ? <MicOff className="size-6" /> : <Mic className="size-6" />}
-          </RoundButton>
-          <RoundButton
-            label={call.cameraOff ? 'Nyalakan kamera' : 'Matikan kamera'}
-            pressed={call.cameraOff}
-            onClick={call.toggleCamera}
-          >
-            {call.cameraOff ? <VideoOff className="size-6" /> : <Video className="size-6" />}
-          </RoundButton>
-          <RoundButton
-            label="Atur akhir panggilan otomatis"
-            pressed={timerOpen}
-            onClick={() => setTimerOpen((open) => !open)}
-            className={
-              timerLeft !== null
-                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                : undefined
-            }
-          >
-            <Timer className="size-6" />
-          </RoundButton>
-          <RoundButton
-            label="Akhiri panggilan"
-            onClick={call.hangup}
-            className="bg-destructive text-white hover:bg-destructive/80"
-          >
-            <PhoneOff className="size-6" />
-          </RoundButton>
-        </div>
+        {controlsVisible ? (
+          <div className="absolute inset-x-0 bottom-0 z-30 flex items-center justify-center gap-4 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <RoundButton
+              label={call.muted ? 'Nyalakan mikrofon' : 'Matikan mikrofon'}
+              pressed={call.muted}
+              onClick={call.toggleMute}
+            >
+              {call.muted ? <MicOff className="size-6" /> : <Mic className="size-6" />}
+            </RoundButton>
+            <RoundButton
+              label={call.cameraOff ? 'Nyalakan kamera' : 'Matikan kamera'}
+              pressed={call.cameraOff}
+              onClick={call.toggleCamera}
+            >
+              {call.cameraOff ? <VideoOff className="size-6" /> : <Video className="size-6" />}
+            </RoundButton>
+            <RoundButton
+              label="Atur akhir panggilan otomatis"
+              pressed={timerOpen}
+              onClick={() => setTimerOpen((open) => !open)}
+              className={
+                timerLeft !== null
+                  ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                  : undefined
+              }
+            >
+              <Timer className="size-6" />
+            </RoundButton>
+            <RoundButton
+              label="Akhiri panggilan"
+              onClick={call.hangup}
+              className="bg-destructive text-white hover:bg-destructive/80"
+            >
+              <PhoneOff className="size-6" />
+            </RoundButton>
+          </div>
+        ) : null}
         {timerOpen && graceLeft === null ? (
           <div
             role="dialog"
@@ -433,8 +600,16 @@ export function CallOverlay({ call, peer }: Props) {
           >
             <form
               onSubmit={saveTimer}
-              className="w-full max-w-sm space-y-3 rounded-2xl bg-neutral-900 p-5 shadow-xl ring-1 ring-white/10"
+              className="relative w-full max-w-sm space-y-3 rounded-2xl bg-neutral-900 p-5 shadow-xl ring-1 ring-white/10"
             >
+              <Button
+                type="button"
+                onClick={() => setTimerOpen(false)}
+                aria-label="Tutup"
+                className="absolute top-3 right-3 size-8 rounded-full bg-white/10 p-0 text-white hover:bg-white/20"
+              >
+                <X className="size-4" />
+              </Button>
               <div className="space-y-1 text-center">
                 <p id="call-timer-title" className="text-lg font-semibold">
                   Timer akhir otomatis
@@ -446,22 +621,14 @@ export function CallOverlay({ call, peer }: Props) {
                 </p>
               </div>
               <MinuteWheel value={minutes} onChange={setMinutes} />
-              {timerLeft !== null ? (
+              <div className="flex gap-2">
                 <Button
                   type="button"
                   onClick={() => {
                     call.cancelTimer()
                     setTimerOpen(false)
                   }}
-                  className="h-10 w-full rounded-full bg-white/10 text-white hover:bg-white/20"
-                >
-                  Matikan timer
-                </Button>
-              ) : null}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  onClick={() => setTimerOpen(false)}
+                  disabled={timerLeft === null}
                   className="h-10 flex-1 rounded-full bg-white/10 text-white hover:bg-white/20"
                 >
                   Batalkan
@@ -512,11 +679,35 @@ export function CallOverlay({ call, peer }: Props) {
       role="dialog"
       aria-modal="true"
       aria-label={`Panggilan video dengan ${name}`}
-      className="fixed inset-0 z-50 flex flex-col bg-neutral-950 text-white"
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-neutral-950 text-white"
     >
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-        {identity}
-        <div className="space-y-1">
+      {showSelfPreview ? (
+        <>
+          <video
+            ref={localRef}
+            autoPlay
+            playsInline
+            muted
+            className="absolute inset-0 size-full -scale-x-100 object-cover"
+            aria-label="Kamera kamu"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/20 to-black/80" />
+        </>
+      ) : null}
+      <div
+        className={cn(
+          'relative z-10 flex min-h-0 flex-1 flex-col items-center px-6 text-center',
+          call.phase === 'calling' ? 'justify-start pt-12' : 'justify-center gap-4',
+        )}
+      >
+        {showSelfPreview || call.phase === 'calling' ? null : identity}
+        <div
+          className={cn(
+            'space-y-1',
+            call.phase === 'ringing' &&
+              'absolute inset-x-6 top-[calc(3rem+env(safe-area-inset-top))]',
+          )}
+        >
           <p className="text-xl font-semibold break-words">{name}</p>
           <p className="text-sm text-white/70">
             {call.phase === 'calling'
@@ -529,7 +720,7 @@ export function CallOverlay({ call, peer }: Props) {
       </div>
 
       {call.phase === 'calling' ? (
-        <div className="flex shrink-0 justify-center px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="relative z-10 flex shrink-0 justify-center px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <Button
             type="button"
             onClick={call.hangup}
@@ -540,7 +731,7 @@ export function CallOverlay({ call, peer }: Props) {
           </Button>
         </div>
       ) : call.phase === 'ringing' ? (
-        <div className="flex shrink-0 items-start justify-center gap-10 px-6 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div className="relative z-10 flex shrink-0 items-start justify-center gap-10 px-6 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           <div className="flex flex-col items-center gap-2">
             <Button
               type="button"
@@ -568,7 +759,7 @@ export function CallOverlay({ call, peer }: Props) {
           </div>
         </div>
       ) : (
-        <div className="flex shrink-0 justify-center px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="relative z-10 flex shrink-0 justify-center px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <Button
             type="button"
             onClick={call.dismiss}

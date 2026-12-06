@@ -129,6 +129,31 @@ func readUntil(t *testing.T, c *websocket.Conn, typ string) map[string]any {
 	}
 }
 
+func TestNotifikasiNoteRealtime(t *testing.T) {
+	pool, srv, hub := newTestHub(t)
+	a := mkUser(t, pool, "na")
+	b := mkUser(t, pool, "nb")
+	makeContacts(t, pool, a, b)
+
+	cb := dial(t, srv, b)
+
+	hub.NoteChanged(a.ID, "🔥", "sibuk", time.Now().Add(time.Hour))
+	frame := readUntil(t, cb, "note")
+	if frame["from"] != a.ID {
+		t.Fatalf("from note salah: %+v", frame)
+	}
+	n, ok := framePayload(t, frame)["note"].(map[string]any)
+	if !ok || n["emoji"] != "🔥" || n["body"] != "sibuk" {
+		t.Fatalf("payload note salah: %+v", frame)
+	}
+
+	hub.NoteDeleted(a.ID)
+	frame = readUntil(t, cb, "note")
+	if framePayload(t, frame)["note"] != nil {
+		t.Fatalf("note yang dihapus harus null: %+v", frame)
+	}
+}
+
 func TestChatAntarKontak(t *testing.T) {
 	pool, srv := newTest(t)
 	a := mkUser(t, pool, "wa")
@@ -169,6 +194,12 @@ func TestChatAntarKontak(t *testing.T) {
 		t.Fatalf("riwayat tidak sesuai: %+v", hist.Messages)
 	}
 
+	if _, err := pool.Exec(context.Background(),
+		`insert into profile_notes (user_id, emoji, body, expires_at)
+		 values ($1, '🔥', 'sibuk', now() + interval '1 hour')`, a.ID); err != nil {
+		t.Fatalf("insert note: %v", err)
+	}
+
 	rec = doGet(t, srv, b, "/conversations")
 	var convs struct {
 		Conversations []Conversation `json:"conversations"`
@@ -176,6 +207,9 @@ func TestChatAntarKontak(t *testing.T) {
 	decodeBody(t, rec, &convs)
 	if len(convs.Conversations) != 1 || convs.Conversations[0].Unread != 1 {
 		t.Fatalf("unread harus 1: %+v", convs.Conversations)
+	}
+	if convs.Conversations[0].Note == nil || convs.Conversations[0].Note.Emoji != "🔥" {
+		t.Fatalf("note percakapan tidak ikut: %+v", convs.Conversations[0])
 	}
 }
 

@@ -28,10 +28,16 @@ type Auth interface {
 	UserFromRequest(r *http.Request) (auth.User, error)
 }
 
+// Notifier memberi tahu target saat ada undangan baru (dipenuhi ws.Hub).
+type Notifier interface {
+	ContactRequest(to string)
+}
+
 type Handler struct {
 	pool     *pgxpool.Pool
 	auth     Auth
 	presence *presence.Tracker
+	notifier Notifier
 	now      func() time.Time
 
 	mu      sync.Mutex
@@ -43,11 +49,12 @@ type window struct {
 	reset time.Time
 }
 
-func New(pool *pgxpool.Pool, a Auth, p *presence.Tracker) *Handler {
+func New(pool *pgxpool.Pool, a Auth, p *presence.Tracker, notifier Notifier) *Handler {
 	return &Handler{
 		pool:     pool,
 		auth:     a,
 		presence: p,
+		notifier: notifier,
 		now:      time.Now,
 		windows:  map[string]*window{},
 	}
@@ -170,6 +177,8 @@ func (h *Handler) request(w http.ResponseWriter, r *http.Request) {
 	status := "pending"
 	if accepted {
 		status = "accepted"
+	} else if h.notifier != nil {
+		h.notifier.ContactRequest(target)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": status})
 }

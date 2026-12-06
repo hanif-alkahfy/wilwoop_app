@@ -44,10 +44,17 @@ type lastMessage struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type conversationNote struct {
+	Emoji     string    `json:"emoji"`
+	Body      string    `json:"body"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type Conversation struct {
-	User        conversationUser `json:"user"`
-	LastMessage *lastMessage     `json:"last_message"`
-	Unread      int64            `json:"unread"`
+	User        conversationUser  `json:"user"`
+	LastMessage *lastMessage      `json:"last_message"`
+	Unread      int64             `json:"unread"`
+	Note        *conversationNote `json:"note"`
 }
 
 func (h *Hub) areContacts(ctx context.Context, a, b string) (bool, error) {
@@ -187,7 +194,8 @@ func (h *Hub) listConversations(w http.ResponseWriter, r *http.Request) {
 		`select u.id, u.username, u.display_name, u.avatar_url,
 		        m.id, m.sender_id, m.body, m.created_at,
 		        (select count(*) from messages x
-		         where x.receiver_id = $1 and x.sender_id = u.id and x.read_at is null)
+		         where x.receiver_id = $1 and x.sender_id = u.id and x.read_at is null),
+		        n.emoji, n.body, n.expires_at
 		 from contacts c
 		 join users u on u.id = c.contact_id
 		 left join lateral (
@@ -198,6 +206,8 @@ func (h *Hub) listConversations(w http.ResponseWriter, r *http.Request) {
 		   order by id desc
 		   limit 1
 		 ) m on true
+		 left join profile_notes n
+		   on n.user_id = u.id and n.expires_at > now()
 		 where c.user_id = $1
 		 order by coalesce(m.id, 0) desc, u.display_name`, me.ID)
 	if err != nil {
@@ -213,14 +223,19 @@ func (h *Hub) listConversations(w http.ResponseWriter, r *http.Request) {
 		var mID *int64
 		var mSender, mBody *string
 		var mAt *time.Time
+		var nEmoji, nBody *string
+		var nAt *time.Time
 		if err := rows.Scan(&cv.User.ID, &cv.User.Username, &cv.User.DisplayName, &cv.User.AvatarURL,
-			&mID, &mSender, &mBody, &mAt, &cv.Unread); err != nil {
+			&mID, &mSender, &mBody, &mAt, &cv.Unread, &nEmoji, &nBody, &nAt); err != nil {
 			slog.Error("ws: scan conversations", "err", err)
 			httpx.WriteErr(w, http.StatusInternalServerError, "db", "gagal membaca percakapan")
 			return
 		}
 		if mID != nil && mSender != nil && mBody != nil && mAt != nil {
 			cv.LastMessage = &lastMessage{ID: *mID, SenderID: *mSender, Body: *mBody, CreatedAt: *mAt}
+		}
+		if nEmoji != nil && nBody != nil && nAt != nil {
+			cv.Note = &conversationNote{Emoji: *nEmoji, Body: *nBody, ExpiresAt: *nAt}
 		}
 		list = append(list, cv)
 	}

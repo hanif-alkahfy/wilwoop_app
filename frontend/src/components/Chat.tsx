@@ -3,11 +3,12 @@ import { ArrowLeft, ArrowUp, Check, CheckCheck, CircleAlert, Clock, Video } from
 import { api, assetUrl, errorMessage } from '@/lib/api'
 import { clockTime, dayLabel, initials } from '@/lib/format'
 import { socket, useSocketStatus } from '@/lib/socket'
-import type { LastMessage, Me, Message as ApiMessage, User } from '@/types'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import type { LastMessage, Me, Message as ApiMessage, ProfileDetail, User } from '@/types'
+import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { Message, MessageContent } from '@/components/ui/message'
+import { NoteBubble } from '@/components/NoteBubble'
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -38,6 +39,7 @@ type Props = {
   onRead: (peerId: string) => void
   onSent: (peerId: string, message: LastMessage) => void
   onCall: () => void
+  onProfile: () => void
 }
 
 const PAGE_SIZE = 50
@@ -67,7 +69,7 @@ function mergeLatest(prev: ChatMessage[] | null, fetched: ApiMessage[]): ChatMes
   return [...ordered, ...pending]
 }
 
-export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props) {
+export function Chat({ me, peer, online, onBack, onRead, onSent, onCall, onProfile }: Props) {
   const [messages, setMessages] = useState<ChatMessage[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [olderError, setOlderError] = useState<string | null>(null)
@@ -78,13 +80,39 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
   const [socketError, setSocketError] = useState<string | null>(null)
   const [peerDeliveredUpTo, setPeerDeliveredUpTo] = useState(0)
   const [peerReadUpTo, setPeerReadUpTo] = useState(0)
+  const [peerNote, setPeerNote] = useState<ProfileDetail['note']>(null)
 
   const status = useSocketStatus()
   const textRef = useRef<HTMLTextAreaElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
   const loadedRef = useRef(false)
   const lastReadSent = useRef(0)
   const timers = useRef(new Map<string, number>())
   const pendingIds = useRef(new Set<string>())
+
+  // iOS tidak mengecilkan layout saat keyboard muncul; angkat composer setinggi keyboard.
+  useEffect(() => {
+    const vv = window.visualViewport
+    const el = shellRef.current
+    if (!vv || !el) return
+    let frame = 0
+    const update = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
+        // Abaikan perubahan kecil dari toolbar browser; keyboard selalu > 80px.
+        el.style.paddingBottom = inset > 80 ? `${inset}px` : ''
+      })
+    }
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    update()
+    return () => {
+      cancelAnimationFrame(frame)
+      vv.removeEventListener('resize', update)
+      vv.removeEventListener('scroll', update)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -122,8 +150,29 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
     }
   }, [peer.id, reloadKey])
 
+  // Notes teman untuk bubble di header; diperbarui saat chat dibuka lagi.
+  useEffect(() => {
+    let cancelled = false
+    setPeerNote(null)
+    api<ProfileDetail>(`/profiles/${encodeURIComponent(peer.id)}`)
+      .then((res) => {
+        if (!cancelled) setPeerNote(res.note)
+      })
+      .catch(() => {
+        if (!cancelled) setPeerNote(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [peer.id])
+
   useEffect(() => {
     const off = socket.onFrame((frame) => {
+      if (frame.type === 'note') {
+        if (frame.from === peer.id) setPeerNote(frame.payload.note)
+        return
+      }
+
       if (frame.type === 'delivered') {
         if (frame.from === peer.id) {
           setPeerDeliveredUpTo((prev) => Math.max(prev, frame.payload.up_to_id))
@@ -264,7 +313,8 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
     const body = text.trim()
     if (!body || status !== 'open') return
 
-    const clientMsgId = `tmp-${crypto.randomUUID()}`
+    // crypto.randomUUID hanya ada di secure context; LAN http di HP tidak punya.
+    const clientMsgId = `tmp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
     setMessages((prev) => [
       ...(prev ?? []),
       {
@@ -357,9 +407,12 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
     return { label: 'terkirim', Icon: Check, className: 'size-3.5' }
   }
 
+  const activeNote =
+    peerNote && new Date(peerNote.expires_at).getTime() > Date.now() ? peerNote : null
+
   return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-background">
-      <header className="flex shrink-0 items-center gap-2 border-b px-2 py-2">
+    <div ref={shellRef} className="flex h-full min-h-0 w-full flex-col bg-background">
+      <header className="relative flex shrink-0 items-center gap-2 border-b px-2 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-2">
         <Button
           type="button"
           variant="ghost"
@@ -370,24 +423,22 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
         >
           <ArrowLeft />
         </Button>
-        <Avatar size="lg" className="size-9">
-          {peer.avatar_url ? <AvatarImage src={assetUrl(peer.avatar_url)} alt="" /> : null}
-          <AvatarFallback>{initials(peer.display_name)}</AvatarFallback>
-        </Avatar>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{peer.display_name}</p>
-          <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-            {online ? (
-              <>
-                <span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden />
-                online
-              </>
-            ) : (
-              'offline'
-            )}
-            {peer.username ? <span className="truncate">· @{peer.username}</span> : null}
-          </p>
-        </div>
+        <button
+          type="button"
+          onClick={onProfile}
+          aria-label={`Buka profil ${peer.display_name}`}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+        >
+          <Avatar size="lg" className="size-9">
+            {peer.avatar_url ? <AvatarImage src={assetUrl(peer.avatar_url)} alt="" /> : null}
+            <AvatarFallback>{initials(peer.display_name)}</AvatarFallback>
+            {online ? <AvatarBadge className="bg-emerald-500" /> : null}
+          </Avatar>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">{peer.display_name}</p>
+            <span className="sr-only">{online ? 'online' : 'offline'}</span>
+          </div>
+        </button>
         <Button
           type="button"
           variant="ghost"
@@ -398,6 +449,13 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
         >
           <Video className="size-6" />
         </Button>
+        {activeNote ? (
+          <NoteBubble
+            name={peer.display_name}
+            note={activeNote}
+            className="left-[6.25rem] top-[calc(3rem+env(safe-area-inset-top))]"
+          />
+        ) : null}
       </header>
 
 
@@ -532,11 +590,19 @@ export function Chat({ me, peer, online, onBack, onRead, onSent, onCall }: Props
                 send()
               }
             }}
+            onFocus={(event) => {
+              // iOS: bar Done/panah tidak punya API resmi untuk dimatikan.
+              // Trik inputmode ini eksperimental; hapus blok ini kalau keyboard bermasalah.
+              const el = event.currentTarget
+              if (!/iPhone|iPad|iPod/.test(navigator.userAgent)) return
+              el.setAttribute('inputmode', 'none')
+              window.setTimeout(() => el.setAttribute('inputmode', 'text'), 100)
+            }}
             placeholder={
               status === 'open' ? 'Tulis pesan…' : 'Menyambung ulang…'
             }
             maxLength={4000}
-            className="max-h-40 min-h-11 min-w-0 resize-none overflow-y-auto rounded-3xl px-4 py-3 focus-visible:border-input focus-visible:ring-0"
+            className="max-h-40 min-h-10 min-w-0 resize-none overflow-y-auto rounded-3xl px-4 py-2 focus-visible:border-input focus-visible:ring-0"
           />
           <Button
             type="submit"

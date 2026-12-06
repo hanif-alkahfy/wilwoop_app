@@ -48,7 +48,7 @@ func newTest(t *testing.T) (*fakeAuth, *http.ServeMux, *pgxpool.Pool) {
 	t.Cleanup(pool.Close)
 
 	fa := &fakeAuth{}
-	h := New(pool, fa, presence.New())
+	h := New(pool, fa, presence.New(), nil)
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return fa, mux, pool
@@ -89,6 +89,32 @@ func requestContact(t *testing.T, mux *http.ServeMux, fa *fakeAuth, as auth.User
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"username": username})
 	return do(t, mux, fa, as, http.MethodPost, "/contacts/request", string(body))
+}
+
+type fakeNotifier struct {
+	to []string
+}
+
+func (f *fakeNotifier) ContactRequest(to string) {
+	f.to = append(f.to, to)
+}
+
+func TestNotifikasiUndangan(t *testing.T) {
+	fa, _, pool := newTest(t)
+	a := mkUser(t, pool, "na")
+	b := mkUser(t, pool, "nb")
+
+	fn := &fakeNotifier{}
+	h := New(pool, fa, presence.New(), fn)
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	if rec := requestContact(t, mux, fa, a, *b.Username); rec.Code != http.StatusOK {
+		t.Fatalf("request status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(fn.to) != 1 || fn.to[0] != b.ID {
+		t.Fatalf("notifikasi undangan tidak dikirim ke target: %+v", fn.to)
+	}
 }
 
 func TestAlurUndangTerima(t *testing.T) {

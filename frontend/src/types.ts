@@ -18,6 +18,17 @@ export type Contact = User & {
   online: boolean
 }
 
+export type ProfileNote = {
+  emoji: string
+  body: string
+  expires_at: string
+}
+
+export type ProfileDetail = {
+  user: User
+  note: ProfileNote | null
+}
+
 export type ContactRequest = {
   id: number
   from: User
@@ -35,6 +46,7 @@ export type Conversation = {
   user: User
   last_message: LastMessage | null
   unread: number
+  note: ProfileNote | null
 }
 
 export type CallStatus = 'incoming' | 'outgoing' | 'missed'
@@ -96,6 +108,11 @@ export type ClientFrame =
       type: 'call-timer-cancel'
       to: string
     }
+  | {
+      type: 'call-camera'
+      to: string
+      payload: { on: boolean }
+    }
 
 export type ServerFrame =
   | {
@@ -152,4 +169,17 @@ export type ServerFrame =
     }
   | {
       type: 'call-timer-clear'
+    }
+  | {
+      type: 'call-camera'
+      from: string
+      payload: { on: boolean }
+    }
+  | {
+      type: 'contact-request'
+    }
+  | {
+      type: 'note'
+      from: string
+      payload: { note: ProfileNote | null }
     }

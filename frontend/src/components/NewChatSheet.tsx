@@ -228,17 +228,22 @@ export function NewChatSheet({ open, contacts, onClose, onPick, onAdd }: Props) 
                 <label htmlFor="new-contact-username" className="text-sm font-medium">
                   Username
                 </label>
-                <Input
-                  id="new-contact-username"
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  autoFocus
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  maxLength={20}
-                  className="h-11"
-                />
+                <div className="flex gap-2">
+                  <Input
+                    id="new-contact-username"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    autoFocus
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={20}
+                    className="h-11 min-w-0 flex-1"
+                  />
+                  <Button type="submit" className="h-11 shrink-0" disabled={saving}>
+                    {saving ? 'Mengirim…' : 'Invite'}
+                  </Button>
+                </div>
                 {notice ? (
                   <p
                     role={notice.ok ? 'status' : 'alert'}
@@ -249,9 +254,6 @@ export function NewChatSheet({ open, contacts, onClose, onPick, onAdd }: Props) 
                     {notice.text}
                   </p>
                 ) : null}
-                <Button type="submit" className="h-11 w-full" disabled={saving}>
-                  {saving ? 'Mengirim…' : 'Kirim undangan'}
-                </Button>
               </form>
             </div>
           </div>
