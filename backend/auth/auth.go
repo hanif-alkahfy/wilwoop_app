@@ -190,7 +190,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
 	c, err := r.Cookie(stateCookie)
-	clearCookie(w, stateCookie, h.cfg.CookieSecure)
+	clearCookie(w, stateCookie, h.cfg.CookieSecure, http.SameSiteLaxMode)
 	if err != nil || q.Get("state") == "" ||
 		subtle.ConstantTimeCompare([]byte(c.Value), []byte(q.Get("state"))) != 1 {
 		httpx.WriteErr(w, http.StatusBadRequest, "state_invalid", "state OAuth tidak cocok, ulangi login")
@@ -249,9 +249,17 @@ func (h *Handler) setSession(w http.ResponseWriter, u User) error {
 		MaxAge:   int((30 * 24 * time.Hour).Seconds()),
 		HttpOnly: true,
 		Secure:   h.cfg.CookieSecure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: h.sessionSameSite(),
 	})
 	return nil
+}
+
+// sessionSameSite None di HTTPS supaya cookie terkirim dari frontend Vercel (beda origin).
+func (h *Handler) sessionSameSite() http.SameSite {
+	if h.cfg.CookieSecure {
+		return http.SameSiteNoneMode
+	}
+	return http.SameSiteLaxMode
 }
 
 // devLogin login tanpa Google sebagai user yang sudah punya username.
@@ -306,7 +314,7 @@ func devLoginAllowed(hostport string) bool {
 }
 
 func (h *Handler) logout(w http.ResponseWriter, _ *http.Request) {
-	clearCookie(w, sessionCookie, h.cfg.CookieSecure)
+	clearCookie(w, sessionCookie, h.cfg.CookieSecure, h.sessionSameSite())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -479,7 +487,7 @@ func randomState() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func clearCookie(w http.ResponseWriter, name string, secure bool) {
+func clearCookie(w http.ResponseWriter, name string, secure bool, sameSite http.SameSite) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     name,
 		Value:    "",
@@ -487,6 +495,6 @@ func clearCookie(w http.ResponseWriter, name string, secure bool) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -73,15 +74,16 @@ func main() {
 	mux.HandleFunc("GET /health", handleHealth)
 	authHandler.Register(mux)
 
+	frontendOrigin := originOf(os.Getenv("FRONTEND_URL"))
 	tracker := presence.New()
-	hub := ws.New(authHandler, tracker, pool)
+	hub := ws.New(authHandler, tracker, pool, frontendOrigin)
 	contacts.New(pool, authHandler, tracker, hub).Register(mux)
 	profiles.New(pool, authHandler, hub).Register(mux)
 	hub.Register(mux)
 
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           mux,
+		Handler:           withCORS(mux, frontendOrigin),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -111,6 +113,38 @@ func main() {
 func handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status":"ok"}`))
+}
+
+// originOf mengambil scheme://host dari URL, "" kalau tidak valid.
+func originOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// withCORS mengizinkan frontend (origin FRONTEND_URL) memanggil API dengan cookie.
+func withCORS(next http.Handler, origin string) http.Handler {
+	if origin == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") == origin {
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Allow-Credentials", "true")
+			h.Add("Vary", "Origin")
+			if r.Method == http.MethodOptions {
+				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				h.Set("Access-Control-Allow-Headers", "Content-Type")
+				h.Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // splitList memecah "a,b , c" jadi slice tanpa spasi kosong.

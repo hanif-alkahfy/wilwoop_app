@@ -60,7 +60,7 @@ func newTestHub(t *testing.T) (*pgxpool.Pool, *httptest.Server, *Hub) {
 	}
 	t.Cleanup(pool.Close)
 
-	hub := New(&fakeAuth{pool: pool}, presence.New(), pool)
+	hub := New(&fakeAuth{pool: pool}, presence.New(), pool, "")
 	mux := http.NewServeMux()
 	hub.Register(mux)
 	srv := httptest.NewServer(mux)

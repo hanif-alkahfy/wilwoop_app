@@ -34,9 +34,10 @@ type Auth interface {
 }
 
 type Hub struct {
-	auth     Auth
-	pool     *pgxpool.Pool
-	presence *presence.Tracker
+	auth          Auth
+	pool          *pgxpool.Pool
+	presence      *presence.Tracker
+	allowedOrigin string // origin frontend (FRONTEND_URL) untuk WebSocket lintas-origin
 
 	mu    sync.RWMutex
 	conns map[string]map[*client]struct{}
@@ -48,30 +49,35 @@ type Hub struct {
 	callGrace   time.Duration
 }
 
-func New(a Auth, p *presence.Tracker, pool *pgxpool.Pool) *Hub {
+func New(a Auth, p *presence.Tracker, pool *pgxpool.Pool, allowedOrigin string) *Hub {
 	return &Hub{
-		auth:        a,
-		pool:        pool,
-		presence:    p,
-		conns:       map[string]map[*client]struct{}{},
-		calls:       map[string]*call{},
-		callTimeout: 30 * time.Second,
-		callMinute:  time.Minute,
-		callGrace:   30 * time.Second,
+		auth:          a,
+		pool:          pool,
+		presence:      p,
+		allowedOrigin: allowedOrigin,
+		conns:         map[string]map[*client]struct{}{},
+		calls:         map[string]*call{},
+		callTimeout:   30 * time.Second,
+		callMinute:    time.Minute,
+		callGrace:     30 * time.Second,
 	}
 }
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  frameLimit,
 	WriteBufferSize: frameLimit,
-	CheckOrigin: func(r *http.Request) bool {
-		origin := r.Header.Get("Origin")
-		if origin == "" {
-			return true // klien non-browser / tes
-		}
-		u, err := url.Parse(origin)
-		return err == nil && u.Host == r.Host
-	},
+}
+
+func (h *Hub) originAllowed(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true // klien non-browser / tes
+	}
+	if h.allowedOrigin != "" && origin == h.allowedOrigin {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
 }
 
 func (h *Hub) Register(mux *http.ServeMux) {
@@ -96,7 +102,9 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := upgrader.Upgrade(w, r, nil)
+	up := upgrader
+	up.CheckOrigin = h.originAllowed
+	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		return // upgrader sudah menulis respons
 	}

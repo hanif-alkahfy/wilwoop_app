@@ -1,4 +1,4 @@
-// Base URL API. Kosong di dev (lewat proxy Vite); diisi VITE_API_BASE saat deploy.
+// Base URL API. Kosong di dev (lewat proxy Vite); diisi VITE_API_BASE saat deploy (frontend beda origin).
 export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
 
 // assetUrl menyiapkan URL aset (mis. avatar) yang dikirim backend sebagai path relatif.
@@ -30,7 +30,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res: Response
   try {
     res = await fetch(API_BASE + path, {
-      credentials: 'same-origin',
+      credentials: 'include',
       ...init,
       headers,
     })
