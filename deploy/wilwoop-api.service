@@ -1,0 +1,15 @@
+[Unit]
+Description=wilwoop backend
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/wilwoop/backend
+ExecStart=/home/ubuntu/wilwoop/backend/wilwoop-api
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

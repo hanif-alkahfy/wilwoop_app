@@ -1,0 +1,57 @@
+name: Deploy backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Build linux/amd64
+        working-directory: backend
+        env:
+          GOOS: linux
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go build -trimpath -o wilwoop-api .
+
+      - name: Upload dan restart di VPS
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          HOST: ${{ secrets.VPS_HOST }}
+          PORT: ${{ secrets.VPS_PORT }}
+          USER: ${{ secrets.VPS_USER }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$PORT" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          scp -i ~/.ssh/deploy_key -P "$PORT" backend/wilwoop-api "$USER@$HOST:wilwoop/backend/wilwoop-api.new"
+          ssh -i ~/.ssh/deploy_key -p "$PORT" "$USER@$HOST" '
+            set -e
+            chmod +x ~/wilwoop/backend/wilwoop-api.new
+            mv ~/wilwoop/backend/wilwoop-api.new ~/wilwoop/backend/wilwoop-api
+            sudo -n /usr/bin/systemctl restart wilwoop-api
+            for i in $(seq 1 20); do
+              sleep 1
+              if curl -fsS http://127.0.0.1:8081/health >/dev/null; then exit 0; fi
+            done
+            echo "health check gagal"
+            exit 1
+          '

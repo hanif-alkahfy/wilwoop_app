@@ -41,3 +41,7 @@ Salin `.env.example` menjadi `.env` lalu isi. Secret tidak boleh di-commit.
 ## Status
 
 Tahap 1 (setup) dan tahap 2 (database) selesai. Backend sekarang punya login Google, sesi JWT, dan username. Login lewat browser belum diuji karena butuh akun Google; endpoint yang bisa diuji tanpa Google sudah lulus. Berikutnya tahap kontak.
+
+## Deploy
+
+Lihat `deploy/README.md` (Vercel + VPS + GitHub Actions).
