@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { API_BASE } from '@/lib/api'
+import { getToken } from '@/lib/auth'
 import type { ClientFrame, ServerFrame } from '@/types'
 
 export type SocketStatus = 'offline' | 'connecting' | 'open' | 'expired'
@@ -68,7 +69,8 @@ class ChatSocket {
     url.hash = ''
     let ws: WebSocket
     try {
-      ws = new WebSocket(url.toString())
+      const token = getToken()
+      ws = new WebSocket(url.toString(), token ? ['wilwoop', token] : undefined)
     } catch {
       void this.scheduleRetry()
       return
@@ -109,7 +111,10 @@ class ChatSocket {
     // Setelah beberapa kegagalan, cek sesi: kalau cookie sudah tidak valid, berhenti mencoba.
     if (this.attempt >= 5) {
       try {
-        const res = await fetch(API_BASE + '/me', { credentials: 'include' })
+        const token = getToken()
+        const headers: Record<string, string> = {}
+        if (token) headers.Authorization = `Bearer ${token}`
+        const res = await fetch(API_BASE + '/me', { credentials: 'include', headers })
         if (res.status === 401) {
           this.manual = true
           this.setStatus('expired')

@@ -118,17 +118,34 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /avatars/{file}", h.serveAvatar)
 }
 
-// UserFromRequest membaca cookie session lalu memuat user dari database.
+// UserFromRequest membaca Bearer token (Authorization) atau cookie session lalu memuat user.
 func (h *Handler) UserFromRequest(r *http.Request) (User, error) {
+	if token := bearerToken(r); token != "" {
+		return h.UserFromToken(r.Context(), token)
+	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return User{}, ErrUnauthorized
 	}
-	uid, err := parseSession(h.cfg.JWTSecret, c.Value)
+	return h.UserFromToken(r.Context(), c.Value)
+}
+
+func bearerToken(r *http.Request) string {
+	const prefix = "Bearer "
+	h := r.Header.Get("Authorization")
+	if len(h) > len(prefix) && strings.EqualFold(h[:len(prefix)], prefix) {
+		return strings.TrimSpace(h[len(prefix):])
+	}
+	return ""
+}
+
+// UserFromToken memverifikasi JWT lalu memuat user dari database.
+func (h *Handler) UserFromToken(ctx context.Context, token string) (User, error) {
+	uid, err := parseSession(h.cfg.JWTSecret, token)
 	if err != nil {
 		return User{}, ErrUnauthorized
 	}
-	u, err := h.userByID(r.Context(), uid)
+	u, err := h.userByID(ctx, uid)
 	if err != nil {
 		if errors.Is(err, errUserNotFound) {
 			return User{}, ErrUnauthorized
@@ -228,20 +245,22 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.setSession(w, u); err != nil {
+	token, err := h.sessionToken(u)
+	if err != nil {
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "gagal membuat sesi")
 		return
 	}
+	h.setSessionCookie(w, token)
 	slog.Info("login", "user", u.ID, "has_username", u.HasUsername())
-	http.Redirect(w, r, h.frontendURL(r), http.StatusFound)
+	// Token di fragment tidak terkirim ke server/log; frontend menyimpannya untuk header Authorization.
+	http.Redirect(w, r, h.frontendURL(r)+"#token="+token, http.StatusFound)
 }
 
-// setSession membuat JWT dan memasang cookie sesi.
-func (h *Handler) setSession(w http.ResponseWriter, u User) error {
-	token, err := signSession(h.cfg.JWTSecret, u.ID, h.now())
-	if err != nil {
-		return err
-	}
+func (h *Handler) sessionToken(u User) (string, error) {
+	return signSession(h.cfg.JWTSecret, u.ID, h.now())
+}
+
+func (h *Handler) setSessionCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    token,
@@ -251,6 +270,15 @@ func (h *Handler) setSession(w http.ResponseWriter, u User) error {
 		Secure:   h.cfg.CookieSecure,
 		SameSite: h.sessionSameSite(),
 	})
+}
+
+// setSession membuat JWT dan memasang cookie sesi (dipakai dev login / klien same-origin).
+func (h *Handler) setSession(w http.ResponseWriter, u User) error {
+	token, err := h.sessionToken(u)
+	if err != nil {
+		return err
+	}
+	h.setSessionCookie(w, token)
 	return nil
 }
 

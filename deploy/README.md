@@ -110,6 +110,7 @@ Push ke `main` (atau jalankan workflow **Deploy backend** manual dari tab Action
 
 ## Catatan
 
-- Frontend dan backend beda situs: Safari/iOS dengan proteksi third-party cookie ketat bisa menolak cookie sesi lintas-origin. Kalau itu jadi masalah, opsinya menyatukan domain (mis. frontend + API satu origin) atau memakai token di header, bukan cookie.
+- Frontend dan backend beda situs: sesi dikirim sebagai Bearer token (`Authorization: Bearer ...`, disimpan di localStorage; WebSocket lewat subprotocol `Sec-WebSocket-Protocol: wilwoop, <jwt>`), jadi tidak bergantung pada cookie lintas-situs Safari. Callback Google mengirim token lewat fragment `#token=...` (tidak terkirim ke server/log). Cookie sesi tetap dipasang untuk fallback dev/klien same-origin.
+- Logout menghapus token di browser; JWT tetap stateless berlaku sampai 30 hari (tidak ada revoke server-side).
 - `TURN_SECRET` belum dipakai kode (TURN/coturn belum diimplementasikan).
 - Log backend: `journalctl -u wilwoop-api -f`. Avatar tersimpan di `/home/ubuntu/wilwoop/backend/data/avatars`, backup folder itu dan database (`pg_dump wilwoop`).

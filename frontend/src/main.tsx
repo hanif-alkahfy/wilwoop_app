@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { applyTheme, getTheme, watchSystemTheme } from '@/lib/theme'
+import { captureTokenFromUrl } from '@/lib/auth'
 
+captureTokenFromUrl()
 applyTheme(getTheme())
 watchSystemTheme()
 

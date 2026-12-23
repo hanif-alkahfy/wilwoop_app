@@ -30,10 +30,14 @@ func (f *fakeAuth) UserFromRequest(r *http.Request) (auth.User, error) {
 	if err != nil || c.Value == "" {
 		return auth.User{}, auth.ErrUnauthorized
 	}
+	return f.UserFromToken(r.Context(), c.Value)
+}
+
+func (f *fakeAuth) UserFromToken(ctx context.Context, token string) (auth.User, error) {
 	var u auth.User
 	var username string
-	err = f.pool.QueryRow(r.Context(),
-		`select id, username, display_name from users where id = $1`, c.Value).
+	err := f.pool.QueryRow(ctx,
+		`select id, username, display_name from users where id = $1`, token).
 		Scan(&u.ID, &username, &u.DisplayName)
 	if err != nil {
 		return auth.User{}, auth.ErrUnauthorized

@@ -36,6 +36,9 @@ func TestWithCORS(t *testing.T) {
 		if got := rec.Header().Get("Access-Control-Allow-Methods"); got == "" {
 			t.Fatal("Allow-Methods kosong")
 		}
+		if got := rec.Header().Get("Access-Control-Allow-Headers"); got != "Content-Type, Authorization" {
+			t.Fatalf("Allow-Headers = %q", got)
+		}
 	})
 
 	t.Run("origin lain ditolak", func(t *testing.T) {

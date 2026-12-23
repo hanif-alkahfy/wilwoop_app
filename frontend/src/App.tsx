@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, api, errorMessage } from '@/lib/api'
+import { clearToken } from '@/lib/auth'
 import { socket, useSocketStatus } from '@/lib/socket'
 import type { Me } from '@/types'
 import { Button } from '@/components/ui/button'
@@ -24,6 +25,7 @@ function App() {
   useEffect(() => {
     if (socketStatus !== 'expired') return
     socket.disconnect()
+    clearToken()
     setMe(null)
     setLoginError('Sesi berakhir. Masuk lagi dengan Google.')
     setScreen('login')
@@ -37,7 +39,9 @@ function App() {
       setMe(data)
       setScreen(data.has_username ? 'home' : 'onboarding')
     } catch (err) {
-      if (!(err instanceof ApiError && err.status === 401)) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearToken()
+      } else {
         setLoginError(errorMessage(err))
       }
       setMe(null)
@@ -60,6 +64,7 @@ function App() {
     } catch {
       // sesi lokal tetap dihapus walaupun server tidak menjawab
     }
+    clearToken()
     socket.disconnect()
     setMe(null)
     setScreen('login')

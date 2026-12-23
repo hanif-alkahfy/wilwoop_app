@@ -1,4 +1,6 @@
 // Base URL API. Kosong di dev (lewat proxy Vite); diisi VITE_API_BASE saat deploy (frontend beda origin).
+import { getToken } from '@/lib/auth'
+
 export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
 
 // assetUrl menyiapkan URL aset (mis. avatar) yang dikirim backend sebagai path relatif.
@@ -26,6 +28,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (init.body && !isForm && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
 
   let res: Response
   try {

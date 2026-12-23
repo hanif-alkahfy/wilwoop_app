@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+func TestWSToken(t *testing.T) {
+	r := httptest.NewRequest("GET", "http://api.example/ws", nil)
+	r.Header.Set("Sec-WebSocket-Protocol", "wilwoop, jwt.token.value")
+	if got := wsToken(r); got != "jwt.token.value" {
+		t.Fatalf("wsToken = %q", got)
+	}
+	if got := wsToken(httptest.NewRequest("GET", "http://api.example/ws", nil)); got != "" {
+		t.Fatalf("tanpa header wsToken = %q", got)
+	}
+}
+
 func TestOriginAllowed(t *testing.T) {
 	h := &Hub{allowedOrigin: "https://wilwoop.vercel.app"}
 	cases := []struct {

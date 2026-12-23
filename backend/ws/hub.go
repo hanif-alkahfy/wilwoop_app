@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 // Auth bagian yang dipakai dari auth.Handler; interface supaya bisa dites tanpa JWT.
 type Auth interface {
 	UserFromRequest(r *http.Request) (auth.User, error)
+	UserFromToken(ctx context.Context, token string) (auth.User, error)
 }
 
 type Hub struct {
@@ -87,8 +89,24 @@ func (h *Hub) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /calls", h.listCalls)
 }
 
+// wsToken mengambil JWT dari Sec-WebSocket-Protocol: "wilwoop, <jwt>".
+func wsToken(r *http.Request) string {
+	for _, part := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
+		if p := strings.TrimSpace(part); p != "" && p != "wilwoop" {
+			return p
+		}
+	}
+	return ""
+}
+
 func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
-	u, err := h.auth.UserFromRequest(r)
+	var u auth.User
+	var err error
+	if token := wsToken(r); token != "" {
+		u, err = h.auth.UserFromToken(r.Context(), token)
+	} else {
+		u, err = h.auth.UserFromRequest(r)
+	}
 	if err != nil {
 		if err == auth.ErrUnauthorized {
 			httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized", "belum login")
@@ -104,6 +122,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 
 	up := upgrader
 	up.CheckOrigin = h.originAllowed
+	up.Subprotocols = []string{"wilwoop"}
 	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		return // upgrader sudah menulis respons
