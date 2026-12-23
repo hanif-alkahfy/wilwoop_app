@@ -38,12 +38,18 @@ jobs:
           PORT: ${{ secrets.VPS_PORT }}
           USER: ${{ secrets.VPS_USER }}
         run: |
+          for name in HOST PORT USER; do
+            if [ -z "${!name}" ]; then echo "secret VPS_$name kosong"; exit 1; fi
+          done
+          if [ -z "$SSH_KEY" ]; then echo "secret VPS_SSH_KEY kosong"; exit 1; fi
+          echo "Deploy ke $USER@$HOST:$PORT"
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "$PORT" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          scp -i ~/.ssh/deploy_key -P "$PORT" backend/wilwoop-api "$USER@$HOST:wilwoop/backend/wilwoop-api.new"
-          ssh -i ~/.ssh/deploy_key -p "$PORT" "$USER@$HOST" '
+          SCP_OPTS=(-i ~/.ssh/deploy_key -P "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+          SSH_OPTS=(-i ~/.ssh/deploy_key -p "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+          scp "${SCP_OPTS[@]}" backend/wilwoop-api "$USER@$HOST:wilwoop/backend/wilwoop-api.new"
+          ssh "${SSH_OPTS[@]}" "$USER@$HOST" '
             set -e
             chmod +x ~/wilwoop/backend/wilwoop-api.new
             mv ~/wilwoop/backend/wilwoop-api.new ~/wilwoop/backend/wilwoop-api
