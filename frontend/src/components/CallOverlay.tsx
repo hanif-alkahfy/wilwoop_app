@@ -150,6 +150,32 @@ function getDocumentPip(): DocumentPip | undefined {
     .documentPictureInPicture
 }
 
+type PipVideo = HTMLVideoElement & {
+  webkitSupportsPresentationMode?: (mode: string) => boolean
+  webkitSetPresentationMode?: (mode: string) => void
+  webkitPresentationMode?: string
+}
+
+function supportsVideoPip(video: HTMLVideoElement | null): boolean {
+  if (!video) return false
+  const v = video as PipVideo
+  // iOS Safari di PWA Home Screen melaporkan true padahal PiP tidak jalan; probe webkit yang akurat.
+  if (
+    typeof v.webkitSupportsPresentationMode === 'function' &&
+    !v.webkitSupportsPresentationMode('picture-in-picture')
+  ) {
+    return false
+  }
+  if (
+    typeof v.requestPictureInPicture === 'function' &&
+    document.pictureInPictureEnabled &&
+    !v.disablePictureInPicture
+  ) {
+    return true
+  }
+  return typeof v.webkitSetPresentationMode === 'function'
+}
+
 function copyStyles(target: Document) {
   document.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => {
     target.head.appendChild(node.cloneNode(true))
@@ -232,6 +258,8 @@ export function CallOverlay({ call, peer, me }: Props) {
   const [timerOpen, setTimerOpen] = useState(false)
   const [minutes, setMinutes] = useState(15)
   const [pipOpen, setPipOpen] = useState(false)
+  const [videoPipSupported, setVideoPipSupported] = useState(false)
+  const [videoPipActive, setVideoPipActive] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
   const [interactAt, setInteractAt] = useState(0)
   const pipWinRef = useRef<Window | null>(null)
@@ -375,6 +403,30 @@ export function CallOverlay({ call, peer, me }: Props) {
     }
   }
 
+  function toggleVideoPip() {
+    const video = remoteRef.current as PipVideo | null
+    if (!video) return
+    if (video.webkitPresentationMode === 'picture-in-picture' && video.webkitSetPresentationMode) {
+      video.webkitSetPresentationMode('inline')
+      return
+    }
+    if (document.pictureInPictureElement === video) {
+      void document.exitPictureInPicture().catch(() => {})
+      return
+    }
+    try {
+      // Safari iOS butuh play() dan request PiP dalam gesture yang sama (tanpa await).
+      video.play().catch(() => {})
+      if (typeof video.requestPictureInPicture === 'function') {
+        void video.requestPictureInPicture().catch(() => {})
+      } else if (video.webkitSetPresentationMode) {
+        video.webkitSetPresentationMode('picture-in-picture')
+      }
+    } catch {
+      // browser menolak PiP; panggilan tetap di tab utama
+    }
+  }
+
   function closePip() {
     const win = pipWinRef.current
     if (!win) return
@@ -384,6 +436,39 @@ export function CallOverlay({ call, peer, me }: Props) {
     setPipOpen(false)
     win.close()
   }
+
+  useEffect(() => {
+    const video = remoteRef.current as PipVideo | null
+    if (call.phase !== 'active' || !video) {
+      setVideoPipSupported(false)
+      setVideoPipActive(false)
+      return
+    }
+    setVideoPipSupported(supportsVideoPip(video))
+    const onEnter = () => setVideoPipActive(true)
+    const onLeave = () => setVideoPipActive(false)
+    const onWebkitChange = () =>
+      setVideoPipActive(video.webkitPresentationMode === 'picture-in-picture')
+    video.addEventListener('enterpictureinpicture', onEnter)
+    video.addEventListener('leavepictureinpicture', onLeave)
+    video.addEventListener('webkitpresentationmodechanged', onWebkitChange)
+    return () => {
+      video.removeEventListener('enterpictureinpicture', onEnter)
+      video.removeEventListener('leavepictureinpicture', onLeave)
+      video.removeEventListener('webkitpresentationmodechanged', onWebkitChange)
+    }
+  }, [call.phase])
+
+  useEffect(() => {
+    if (call.phase === 'active') return
+    const video = remoteRef.current as PipVideo | null
+    if (document.pictureInPictureElement) {
+      void document.exitPictureInPicture().catch(() => {})
+    }
+    if (video?.webkitPresentationMode === 'picture-in-picture') {
+      video.webkitSetPresentationMode?.('inline')
+    }
+  }, [call.phase])
 
   useEffect(() => {
     if (!pipOpen || !pipRootRef.current) return
@@ -476,18 +561,24 @@ export function CallOverlay({ call, peer, me }: Props) {
           {controlsVisible ? (
             <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent p-3">
             <div className="relative flex min-h-10 items-center justify-center">
-              {pipSupported ? (
+              {pipSupported || (videoPipSupported && (!localBig || videoPipActive)) ? (
                 <button
                   type="button"
                   onClick={() => {
-                    if (pipOpen) closePip()
-                    else void openPip()
+                    if (pipSupported) {
+                      if (pipOpen) closePip()
+                      else void openPip()
+                      return
+                    }
+                    toggleVideoPip()
                   }}
-                  aria-label={pipOpen ? 'Tutup mode floating' : 'Buka mode floating'}
-                  aria-pressed={pipOpen}
+                  aria-label={
+                    pipOpen || videoPipActive ? 'Tutup mode floating' : 'Buka mode floating'
+                  }
+                  aria-pressed={pipOpen || videoPipActive}
                   className={cn(
                     'absolute top-1/2 left-0 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full transition-colors',
-                    pipOpen
+                    pipOpen || videoPipActive
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-white/15 text-white hover:bg-white/25',
                   )}
