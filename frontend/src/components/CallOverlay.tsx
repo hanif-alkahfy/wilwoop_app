@@ -176,6 +176,23 @@ function supportsVideoPip(video: HTMLVideoElement | null): boolean {
   return typeof v.webkitSetPresentationMode === 'function'
 }
 
+function drawCover(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) {
+  const vw = video.videoWidth
+  const vh = video.videoHeight
+  if (!vw || !vh) return
+  const scale = Math.max(w / vw, h / vh)
+  const sw = w / scale
+  const sh = h / scale
+  ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, x, y, w, h)
+}
+
 function copyStyles(target: Document) {
   document.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => {
     target.head.appendChild(node.cloneNode(true))
@@ -271,6 +288,11 @@ export function CallOverlay({ call, peer, me }: Props) {
   const showSelfPreview =
     (call.phase === 'ringing' || call.phase === 'calling') && !!call.localStream
   const [localBig, setLocalBig] = useState(false)
+  const localBigRef = useRef(localBig)
+  localBigRef.current = localBig
+  const videoPipRef = useRef<{
+    stop: (exit?: boolean, notify?: boolean) => void
+  } | null>(null)
   const bigUser = localBig ? me : peer
   const bigCameraOff = localBig ? call.cameraOff : call.peerCameraOff
   const smallUser = localBig ? peer : me
@@ -403,28 +425,160 @@ export function CallOverlay({ call, peer, me }: Props) {
     }
   }
 
-  function toggleVideoPip() {
-    const video = remoteRef.current as PipVideo | null
-    if (!video) return
-    if (video.webkitPresentationMode === 'picture-in-picture' && video.webkitSetPresentationMode) {
-      video.webkitSetPresentationMode('inline')
-      return
+  // PiP HP: komposit video lawan + kamera sendiri lewat canvas, karena PiP hanya satu <video>.
+  function enterVideoPip() {
+    if (videoPipRef.current || call.phase !== 'active' || !call.remoteStream) return
+    const remoteStream = call.remoteStream
+    const localStream = call.localStream
+    const canvas = document.createElement('canvas')
+    canvas.width = 640
+    canvas.height = 360
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    const makeSource = (stream: MediaStream | null) => {
+      const v = document.createElement('video')
+      v.muted = true
+      v.autoplay = true
+      v.playsInline = true
+      v.setAttribute('playsinline', '')
+      v.srcObject = stream
+      v.style.cssText =
+        'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none'
+      document.body.appendChild(v)
+      if (stream) void v.play().catch(() => {})
+      return v
     }
-    if (document.pictureInPictureElement === video) {
-      void document.exitPictureInPicture().catch(() => {})
-      return
+    const remoteSrc = makeSource(remoteStream)
+    const localSrc = makeSource(localStream)
+
+    const draw = () => {
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      drawCover(ctx, remoteSrc, 0, 0, canvas.width, canvas.height)
+      if (!localStream) return
+      const w = 176
+      const h = 132
+      const m = 12
+      const x = canvas.width - w - m
+      const y = canvas.height - h - m
+      drawCover(ctx, localSrc, x, y, w, h)
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)'
+      ctx.lineWidth = 2
+      ctx.strokeRect(x, y, w, h)
     }
+    // Safari butuh canvas sudah berisi frame sebelum captureStream.
+    draw()
+    draw()
+    draw()
+
+    let canvasStream: MediaStream
     try {
-      // Safari iOS butuh play() dan request PiP dalam gesture yang sama (tanpa await).
-      video.play().catch(() => {})
-      if (typeof video.requestPictureInPicture === 'function') {
-        void video.requestPictureInPicture().catch(() => {})
-      } else if (video.webkitSetPresentationMode) {
-        video.webkitSetPresentationMode('picture-in-picture')
-      }
+      canvasStream = canvas.captureStream(20)
     } catch {
-      // browser menolak PiP; panggilan tetap di tab utama
+      remoteSrc.remove()
+      localSrc.remove()
+      return
     }
+
+    // Video kanvas (2 kamera) + audio lawan bicara supaya suara tetap jalan saat aplikasi lain dibuka.
+    const pipStream = new MediaStream([
+      ...canvasStream.getVideoTracks(),
+      ...remoteStream.getAudioTracks(),
+    ])
+    const video = document.createElement('video') as PipVideo
+    const session: { stop: (exit?: boolean, notify?: boolean) => void } = {
+      stop: () => {},
+    }
+    video.muted = false
+    video.defaultMuted = false
+    video.volume = 1
+    video.autoplay = true
+    video.playsInline = true
+    video.setAttribute('playsinline', '')
+    video.setAttribute('autoplay', '')
+    video.srcObject = pipStream
+    // Tetap kecil dan terlihat (bukan display:none) karena Safari menolak PiP untuk video tersembunyi.
+    video.style.cssText =
+      'position:fixed;right:0;bottom:0;width:16px;height:9px;opacity:0.01;pointer-events:none;z-index:-1'
+    document.body.appendChild(video)
+
+    const remoteEl = remoteRef.current
+    if (remoteEl) remoteEl.muted = true
+
+    const timer = window.setInterval(draw, 50)
+    let stopped = false
+    const onEnter = () => setVideoPipActive(true)
+    const onLeave = () => session.stop(false)
+    const onWebkitChange = () => {
+      if (video.webkitPresentationMode === 'picture-in-picture') setVideoPipActive(true)
+      else session.stop(false)
+    }
+    session.stop = (exit = true, notify = true) => {
+      if (stopped) return
+      stopped = true
+      window.clearInterval(timer)
+      video.removeEventListener('enterpictureinpicture', onEnter)
+      video.removeEventListener('leavepictureinpicture', onLeave)
+      video.removeEventListener('webkitpresentationmodechanged', onWebkitChange)
+      if (exit) {
+        if (document.pictureInPictureElement === video) {
+          void document.exitPictureInPicture().catch(() => {})
+        }
+        if (video.webkitPresentationMode === 'picture-in-picture') {
+          video.webkitSetPresentationMode?.('inline')
+        }
+      }
+      video.pause()
+      video.srcObject = null
+      video.remove()
+      for (const src of [remoteSrc, localSrc]) {
+        src.pause()
+        src.srcObject = null
+        src.remove()
+      }
+      canvasStream.getTracks().forEach((track) => track.stop())
+      if (videoPipRef.current === session) videoPipRef.current = null
+      if (remoteEl) remoteEl.muted = localBigRef.current
+      if (notify) setVideoPipActive(false)
+    }
+    videoPipRef.current = session
+    setVideoPipActive(true)
+    video.addEventListener('enterpictureinpicture', onEnter)
+    video.addEventListener('leavepictureinpicture', onLeave)
+    video.addEventListener('webkitpresentationmodechanged', onWebkitChange)
+
+    void video.play().catch(() => {})
+    if (
+      typeof video.webkitSetPresentationMode === 'function' &&
+      typeof video.webkitSupportsPresentationMode === 'function'
+    ) {
+      let attempts = 0
+      const tryEnter = () => {
+        if (stopped) return
+        if (video.webkitSupportsPresentationMode?.('picture-in-picture')) {
+          if (video.webkitPresentationMode !== 'picture-in-picture') {
+            video.webkitSetPresentationMode?.('picture-in-picture')
+          }
+          return
+        }
+        if (++attempts < 20) window.setTimeout(tryEnter, 100)
+        else session.stop(false)
+      }
+      tryEnter()
+    } else if (typeof video.requestPictureInPicture === 'function') {
+      void video.requestPictureInPicture().catch(() => session.stop(false))
+    } else {
+      session.stop(false)
+    }
+  }
+
+  function toggleVideoPip() {
+    if (videoPipRef.current) {
+      videoPipRef.current.stop(true)
+      return
+    }
+    enterVideoPip()
   }
 
   function closePip() {
@@ -438,36 +592,24 @@ export function CallOverlay({ call, peer, me }: Props) {
   }
 
   useEffect(() => {
-    const video = remoteRef.current as PipVideo | null
+    const video = remoteRef.current
     if (call.phase !== 'active' || !video) {
       setVideoPipSupported(false)
-      setVideoPipActive(false)
       return
     }
-    setVideoPipSupported(supportsVideoPip(video))
-    const onEnter = () => setVideoPipActive(true)
-    const onLeave = () => setVideoPipActive(false)
-    const onWebkitChange = () =>
-      setVideoPipActive(video.webkitPresentationMode === 'picture-in-picture')
-    video.addEventListener('enterpictureinpicture', onEnter)
-    video.addEventListener('leavepictureinpicture', onLeave)
-    video.addEventListener('webkitpresentationmodechanged', onWebkitChange)
+    const check = () => setVideoPipSupported(supportsVideoPip(video))
+    check()
+    video.addEventListener('loadedmetadata', check)
+    video.addEventListener('playing', check)
     return () => {
-      video.removeEventListener('enterpictureinpicture', onEnter)
-      video.removeEventListener('leavepictureinpicture', onLeave)
-      video.removeEventListener('webkitpresentationmodechanged', onWebkitChange)
+      video.removeEventListener('loadedmetadata', check)
+      video.removeEventListener('playing', check)
     }
   }, [call.phase])
 
   useEffect(() => {
     if (call.phase === 'active') return
-    const video = remoteRef.current as PipVideo | null
-    if (document.pictureInPictureElement) {
-      void document.exitPictureInPicture().catch(() => {})
-    }
-    if (video?.webkitPresentationMode === 'picture-in-picture') {
-      video.webkitSetPresentationMode?.('inline')
-    }
+    videoPipRef.current?.stop(true)
   }, [call.phase])
 
   useEffect(() => {
@@ -490,6 +632,7 @@ export function CallOverlay({ call, peer, me }: Props) {
 
   useEffect(() => {
     return () => {
+      videoPipRef.current?.stop(false, false)
       pipRootRef.current?.unmount()
       pipRootRef.current = null
       pipWinRef.current?.close()
@@ -532,12 +675,12 @@ export function CallOverlay({ call, peer, me }: Props) {
         onClick={wakeControls}
         className="fixed inset-0 z-50 flex flex-col bg-neutral-950 text-white"
       >
-        <div className="relative min-h-0 flex-1 bg-black">
+          <div className="relative min-h-0 flex-1 bg-black">
           <video
             ref={remoteRef}
             autoPlay
             playsInline
-            muted={localBig}
+            muted={localBig || videoPipActive}
             className="size-full object-cover"
             aria-label={localBig ? 'Video kamu' : `Video ${name}`}
           />
@@ -559,7 +702,7 @@ export function CallOverlay({ call, peer, me }: Props) {
             </div>
           ) : null}
           {controlsVisible ? (
-            <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent p-3">
+            <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
             <div className="relative flex min-h-10 items-center justify-center">
               {pipSupported || (videoPipSupported && (!localBig || videoPipActive)) ? (
                 <button
@@ -616,10 +759,10 @@ export function CallOverlay({ call, peer, me }: Props) {
                     'cursor-grab',
                     previewCorner === 'tl' || previewCorner === 'bl' ? 'left-3' : 'right-3',
                     previewCorner === 'tl' || previewCorner === 'tr'
-                      ? 'top-3'
+                      ? 'top-[calc(0.75rem+env(safe-area-inset-top))]'
                       : controlsVisible
                         ? 'bottom-24'
-                        : 'bottom-3',
+                        : 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]',
                   ),
             )}
           >
@@ -788,7 +931,9 @@ export function CallOverlay({ call, peer, me }: Props) {
       <div
         className={cn(
           'relative z-10 flex min-h-0 flex-1 flex-col items-center px-6 text-center',
-          call.phase === 'calling' ? 'justify-start pt-12' : 'justify-center gap-4',
+          call.phase === 'calling'
+            ? 'justify-start pt-[calc(3rem+env(safe-area-inset-top))]'
+            : 'justify-center gap-4',
         )}
       >
         {showSelfPreview || call.phase === 'calling' ? null : identity}
